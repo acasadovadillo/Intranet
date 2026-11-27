@@ -16,8 +16,12 @@
  * a quien sobra y queda marcado para cambiarlo en GitHub («rotar»).
  *
  * Los tokens: «lectura» (solo lee todos los repositorios de datos; lo tienen
- * todos), uno por compartimento (escribir en su repositorio) y «llaves»
- * (escribir accesos.json: solo la Administración).
+ * todos), uno por compartimento (escribir en su repositorio), «buzon» (borrar
+ * del buzón lo ya recogido: quien escribe en socios) y «llaves» (escribir
+ * accesos.json: solo la Administración).
+ *
+ * El BUZÓN de socios (Llaves.crearBuzon) sale de aquí también: se crea con la
+ * llave de socios y se rehace cuando esa llave rota.
  */
 (function (raiz, fabrica) {
   var dep = typeof require === "function"
@@ -30,7 +34,7 @@
   "use strict";
 
   var REC = L.RECUPERACION;
-  var REPOS = ["lectura"].concat(P.TODOS, ["llaves"]);
+  var REPOS = ["lectura"].concat(P.TODOS, ["buzon", "llaves"]);
   var DIAS_ENLACE = 14;
   var fallo = function (msg, codigo) { var e = new Error(msg); e.codigo = codigo; return e; };
   var copiar = function (x) { return JSON.parse(JSON.stringify(x)); };
@@ -63,7 +67,8 @@
    */
   function tokensDe(p) {
     if (p.admin) return REPOS.slice();
-    return ["lectura"].concat(P.de(p).escribe);
+    var esc = P.de(p).escribe;
+    return ["lectura"].concat(esc, esc.indexOf("socios") >= 0 ? ["buzon"] : []);
   }
 
   /** Cada uno, la llave de lo que lee y el token de lo que escribe; nadie más. */
@@ -87,6 +92,11 @@
         e.accesos = await L.entregarLlave(e.accesos, comp, e.llaves[comp].actual, deben);
       }
     }
+    // El buzón de socios: se crea la primera vez y se rehace si su llave rotó
+    e.accesos.buzones = Object.assign({}, e.accesos.buzones);
+    var bz = e.accesos.buzones.socios;
+    if (!bz) e.accesos.buzones.socios = await L.crearBuzon(e.llaves.socios.actual);
+    else if (bz.privada.llave !== e.llaves.socios.actual.id) e.accesos.buzones.socios = await L.rehacerBuzon(bz, e.llaves.socios, e.llaves.socios.actual);
     for (var j = 0; j < REPOS.length; j++) {
       var repo = REPOS[j];
       if (!e.accesos.tokens[repo] || e.tokens[repo] == null) continue;

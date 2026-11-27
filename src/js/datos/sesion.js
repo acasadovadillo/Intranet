@@ -107,14 +107,23 @@
     var comp = WA.Compartimentos.DE_MODULO[modulo];
     return !comp || (estado.permisos.lee.indexOf(comp) >= 0 && !!estado.abierto.llaves[comp]);
   }
-  function moduloAbierto() { return WA.App && WA.App.moduloActual ? WA.App.moduloActual() : ""; }
-  /** ¿Se puede escribir esto aquí? Los avisos, siempre; lo demás, según la sección y el compartimento. */
+  var seccion = null, sistema = 0;
+  function moduloAbierto() { return seccion || (WA.App && WA.App.moduloActual ? WA.App.moduloActual() : ""); }
+  /**
+   * ¿Se puede escribir esto aquí? Los avisos, siempre; lo demás, según el
+   * compartimento (si no se escribe en él, nunca) y la sección abierta. Lo que
+   * hace la propia intranet (recoger el buzón, dar de alta tras los dos vistos
+   * buenos) va «como sistema»: basta con escribir en el compartimento.
+   */
   function permitido(donde) {
     if (donde === "avisos") return true;
     var comp = WA.Compartimentos.DE_COLECCION[donde] || WA.Compartimentos.OBJETOS[donde];
     if (comp && estado.permisos.escribe.indexOf(comp) < 0) return false;
+    if (sistema > 0) return true;
     return puedeEditar(moduloAbierto());
   }
+  async function comoSistema(f) { sistema++; try { return await f(); } finally { sistema--; } }
+  async function comoSeccion(modulo, f) { var antes = seccion; seccion = modulo; try { return await f(); } finally { seccion = antes; } }
   var firma = function () { var u = usuarioPublico(); return u ? u.nombre + " · " + u.cargo : ""; };
 
   function abrirCon(doc, modo, archivos) {
@@ -152,6 +161,10 @@
     if (a.kid !== estado.yo.privada.kid) throw fallo("Tu acceso ha cambiado: entra con el enlace nuevo que te dé la Administración.", "REINICIADO");
     var abierto = await A().abrir(accesos, u, estado.yo.privada);
     var persona = A().persona({ accesos: accesos, directorio: abierto.directorio }, u);
+    abierto.buzon = null;
+    if (abierto.llaves.socios && accesos.buzones && accesos.buzones.socios) {
+      try { abierto.buzon = await L().abrirBuzon(accesos.buzones.socios, abierto.llaves.socios); } catch (e) { console.warn("El buzón de socios no se abre:", e); }
+    }
     return { abierto: abierto, persona: persona, permisos: P().de(persona) };
   }
 
@@ -183,6 +196,79 @@
     }
     avisar();
     if (WA.App) { WA.App.pintarMenu(); if (!document.querySelector("dialog[open]")) WA.App.repintar(); }
+  }
+
+  // ── El buzón de socios: lo que llega del formulario de la web ───────────
+  /**
+   * Recoge las solicitudes que esperan en datos-buzon/socios/. Lo hace quien
+   * escribe en socios (Secretaría, Tesorería). Cada sobre se abre con la
+   * privada del buzón y pasa a ser una solicitud pendiente, con su
+   * justificante adjunto. El sobre se borra del buzón cuando la solicitud ya
+   * está resuelta y guardada en GitHub (hasta entonces, no se pierde nada).
+   * Devuelve cuántas llegaron nuevas.
+   */
+  var recogiendo = null;
+  async function recogerBuzon() {
+    if (recogiendo) return recogiendo;
+    recogiendo = (async function () {
+      if (estado.modo !== "abierta" || !estado.abierto.buzon || estado.permisos.escribe.indexOf("socios") < 0) return 0;
+      var t = estado.abierto.tokens, datos = estado.repo;
+      var lista = (await G().listar(t.lectura, "buzon", G().CARPETA_SOCIOS)).filter(function (x) { return /\.enc$/.test(x.name); });
+      if (!lista.length) return 0;
+      var doc = estado.doc, nuevas = [];
+      for (var i = 0; i < lista.length; i++) {
+        var f = lista[i], base = f.name.replace(/\.enc$/, ""), id = "web-" + base;
+        var ya = (doc.solicitudes || []).filter(function (x) { return x.id === id; })[0];
+        if (ya || (doc.borrados && doc.borrados[id])) {
+          // Resuelta (o borrada) y ya en GitHub: el sobre sobra
+          var resuelta = !ya || ya.estado !== "pendiente";
+          if (resuelta && t.buzon && !WA.Nube.pendiente()) {
+            try { await G().borrar(t.buzon, "buzon", f.path, "Intranet ABIES: solicitud ya recogida", t.lectura); } catch (e) { console.warn(e); }
+          }
+          continue;
+        }
+        var res = await G().leer(t.lectura, "buzon", f.path);
+        if (!res) continue;
+        var carta;
+        try { carta = await L().abrirSobre(JSON.parse(res.texto), estado.abierto.buzon); }
+        catch (e) { console.warn("Un sobre del buzón no se abre:", f.name, e); continue; }
+        nuevas.push({ id: id, base: base, archivo: f.path, carta: carta });
+      }
+      if (!nuevas.length) return 0;
+      await comoSistema(async function () {
+        for (var j = 0; j < nuevas.length; j++) {
+          var n = nuevas[j], c = n.carta || {}, just = c.justificante, justId = "";
+          if (just && just.datos) {
+            justId = "just-" + n.base;
+            var bytes = WA.Cripto.desdeBase64(just.datos);
+            await datos.guardarArchivo({ id: justId, nombre: just.nombre || "Justificante de pago", tipoMime: just.tipo || "application/octet-stream",
+              categoria: "Justificante", fecha: String(c.enviada || "").slice(0, 10), descripcion: "Justificante de la solicitud de alta",
+              vinculos: [{ tipo: "solicitud", id: n.id }] }, bytes);
+          }
+          var sol = WA.Admisiones.desdeFormulario(c.datos, { id: n.id, archivo: n.archivo, recibida: c.enviada, justificanteId: justId });
+          await datos.guardar("solicitudes", sol);
+          var para = WA.Avisos.destinatarios(Sesion.directorio(), { papeles: ["Secretaría", "Tesorería", "Vicetesorería"] });
+          if (para.length) {
+            await datos.guardar("avisos", Object.assign(WA.Avisos.nuevo({ para: para, de: "Formulario de la web", tipo: "solicitud",
+              texto: "Nueva solicitud de socio: " + [sol.nombre, sol.apellidos].join(" ").trim() + ". Falta el visto bueno de Secretaría y de Tesorería.",
+              enlace: "#/socios/admisiones" }), { id: "aviso-" + n.id }));
+          }
+        }
+      });
+      return nuevas.length;
+    })();
+    try { return await recogiendo; } finally { recogiendo = null; }
+  }
+
+  /** La clave pública del buzón, donde la lee el formulario de la web (datos-buzon/clave-publica.json). */
+  async function publicarClaveBuzon(accesos, tokens) {
+    var b = accesos.buzones && accesos.buzones.socios;
+    if (!b || !tokens.buzon) return false;
+    var ya = await G().leer(tokens.lectura, "buzon", G().CLAVE_BUZON).catch(function () { return null; });
+    if (ya) { try { if (JSON.parse(ya.texto).kid === b.kid) return false; } catch (e) { /* se reescribe */ } }
+    var publico = { v: 1, tipo: "abies-clave-buzon", buzon: "socios", kid: b.kid, publica: b.publica, creado: b.creado };
+    await G().sustituir(tokens.buzon, tokens.lectura, "buzon", G().CLAVE_BUZON, JSON.stringify(publico, null, 1), "Intranet ABIES: clave pública del buzón de socios");
+    return true;
   }
 
   /**
@@ -219,6 +305,7 @@
       clave: yo.clave,
       reemplazar: function (otro) { return reemplazar(abierto, otro); },
       alAccesos: alAccesos,
+      recoger: recogerBuzon,
     }, { nuevo: nuevo, shaAccesos: shaAccesos });
   }
 
@@ -262,6 +349,7 @@
       try {
         var sha = await G().escribir(t.llaves, "llaves", G().ACCESOS, JSON.stringify(nuevo.accesos, null, 1), actual.sha, mensaje);
         await alAccesos(nuevo.accesos, sha);
+        try { await publicarClaveBuzon(nuevo.accesos, estado.abierto.tokens); } catch (e) { console.warn("No se ha podido publicar la clave del buzón:", e); }
         WA.Nube.sincronizar({ forzar: true });
         return r;
       } catch (e) {
@@ -330,6 +418,9 @@
     alCambiar: function (f) { oyentes.push(f); },
     esperar: function () { return cola; },
     admin: Admin,
+    comoSistema: comoSistema,
+    comoSeccion: comoSeccion,
+    recogerBuzon: function () { return recogerBuzon(); },
 
     /** El directorio: quién está, con sus papeles y su correo. */
     directorio: function () {
@@ -434,6 +525,7 @@
       var r = await A().crearIntranet(o);
       await G().sustituir(t.comun, t.lectura, "comun", G().llavero(r.llavero.usuario), JSON.stringify(r.llavero, null, 1), "Intranet creada (llavero)");
       var sha = await G().escribir(t.llaves, "llaves", G().ACCESOS, JSON.stringify(r.estado.accesos, null, 1), null, "Intranet creada");
+      try { await publicarClaveBuzon(r.estado.accesos, t); } catch (e) { console.warn("No se ha podido publicar la clave del buzón:", e); }
       var usuario = r.llavero.usuario;
       await entrarCon(await yoDe(usuario, r.llavero, { maestra: r.maestra, privada: r.privada }), r.estado.accesos, sha, t.lectura);
       return r.recuperacion;

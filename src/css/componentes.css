@@ -632,3 +632,7 @@ details.ayuda p { margin: 8px 0 0; line-height: 1.5; }
 .pin-alta { font-size: 1.4rem; letter-spacing: 0.12em; }
 .clave-recuperacion code { display: block; padding: 0.8rem; border-radius: 8px; background: var(--superficie-2); font-size: 1rem; text-align: center; word-break: break-all; }
 @media (max-width: 720px) { .lista-avisos li, .lista-personas li { flex-wrap: wrap; } }
+.lista-datos { display: grid; grid-template-columns: minmax(8rem, max-content) 1fr; gap: 0.35rem 1rem; margin: 0; }
+.lista-datos dt { color: var(--texto-2); font-weight: 600; }
+.lista-datos dd { margin: 0; overflow-wrap: anywhere; }
+.adm-estado .estado { white-space: nowrap; margin: 0 0.2rem 0.2rem 0; display: inline-flex; align-items: center; gap: 0.2rem; }

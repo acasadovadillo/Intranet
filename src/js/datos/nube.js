@@ -257,6 +257,9 @@
       if (gen !== S.gen) return;
       await traer();
       if (gen !== S.gen) return;
+      // Lo que llegó por el formulario de la web (si toca recogerlo)
+      if (S.ctx.recoger) { try { await S.ctx.recoger(); } catch (e) { console.warn("No se ha podido recoger el buzón:", e); } }
+      if (gen !== S.gen) return;
       if (pendiente() || hayQueRecifrar()) await subir();
       else estado("ok");
     } catch (e) {

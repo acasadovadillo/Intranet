@@ -434,45 +434,64 @@
   // ── Admisiones ──────────────────────────────────────────────────────────
   var CLASE_ESTADO = { pendiente: "estado-aviso", admitida: "estado-ok", rechazada: "estado-neutro" };
 
+  var CHECK = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+  var nombreDe = function (x) { return [x.nombre, x.apellidos].filter(Boolean).join(" "); };
+
+  /** Los dos vistos buenos, como dos etiquetas. */
+  function vistosHtml(x) {
+    return Object.keys(A.VISTOS).map(function (k) {
+      var v = x.vistos && x.vistos[k];
+      return '<span class="estado ' + (v ? "estado-ok" : "estado-neutro") + '" title="' + esc(v ? "Visto bueno de " + v.por + " el " + F.corta(v.fecha) : "Falta el visto bueno de " + A.VISTOS[k]) + '">' +
+        (v ? CHECK + " " : "") + esc(A.VISTOS[k]) + "</span>";
+    }).join(" ");
+  }
+
   function filaSolicitud(x, c) {
-    var acciones = x.estado === "pendiente"
-      ? '<button type="button" class="btn btn-secundario btn-pequeno" data-accion="admitir" data-id="' + esc(x.id) + '">Admitir</button>' +
-        '<button type="button" class="btn btn-secundario btn-pequeno" data-accion="rechazar" data-id="' + esc(x.id) + '">No admitir</button>'
-      : x.estado === "admitida" && x.socioId
-        ? '<a class="btn btn-secundario btn-pequeno" href="#/socios/ficha/' + encodeURIComponent(x.socioId) + '">Ver socio</a>'
-        : '<button type="button" class="btn btn-secundario btn-pequeno" data-accion="reabrir" data-id="' + esc(x.id) + '">Reabrir</button>' +
-          '<button type="button" class="btn btn-secundario btn-pequeno" data-accion="borrar" data-id="' + esc(x.id) + '">Borrar</button>';
-    var resuelta = x.estado !== "pendiente"
+    var pend = x.estado === "pendiente", W = WA.Sesion;
+    var acciones = '<button type="button" class="btn btn-secundario btn-pequeno lectura-ok" data-accion="ver" data-id="' + esc(x.id) + '">Ver</button>';
+    if (pend) {
+      if (W.puedeEditar("socios")) acciones += '<button type="button" class="btn btn-secundario btn-pequeno" data-accion="visto-secretaria" data-id="' + esc(x.id) + '">' +
+        (x.vistos && x.vistos.secretaria ? "Quitar visto bueno" : "Visto bueno") + "</button>";
+      if (W.puedeEditar("cuotas")) acciones += '<button type="button" class="btn btn-secundario btn-pequeno lectura-ok" data-accion="visto-tesoreria" data-id="' + esc(x.id) + '">' +
+        (x.vistos && x.vistos.tesoreria ? "Quitar visto bueno (Tesorería)" : "Pago recibido") + "</button>";
+      if (W.puedeEditar("socios") || W.puedeEditar("cuotas")) acciones += '<button type="button" class="btn btn-secundario btn-pequeno lectura-ok" data-accion="rechazar" data-id="' + esc(x.id) + '">No admitir</button>';
+    } else if (x.estado === "admitida" && x.socioId) {
+      acciones += '<a class="btn btn-secundario btn-pequeno lectura-ok" href="#/socios/ficha/' + encodeURIComponent(x.socioId) + '">Ver socio</a>';
+    } else if (W.puedeEditar("socios")) {
+      acciones += '<button type="button" class="btn btn-secundario btn-pequeno" data-accion="reabrir" data-id="' + esc(x.id) + '">Reabrir</button>' +
+        '<button type="button" class="btn btn-secundario btn-pequeno" data-accion="borrar" data-id="' + esc(x.id) + '">Borrar</button>';
+    }
+    var resuelta = !pend
       ? '<br><span class="detalle">' + (x.estado === "admitida" ? "Admitida" : "No admitida") + " el " + esc(F.corta(x.fechaResolucion)) +
         (x.acuerdo ? " · " + esc(x.acuerdo) : "") + (x.motivo ? " · " + esc(x.motivo) : "") + "</span>" : "";
     return "<tr>" +
-      '<td class="adm-fecha">' + esc(F.corta(x.fecha)) + "</td>" +
-      // El nombre abre la solicitud para corregirla mientras está pendiente.
-      '<th scope="row">' + (x.estado === "pendiente"
-        ? '<button type="button" class="btn-enlace enlace-tabla" data-accion="editar" data-id="' + esc(x.id) + '" title="Editar la solicitud">' + esc([x.nombre, x.apellidos].filter(Boolean).join(" ")) + "</button>"
-        : esc([x.nombre, x.apellidos].filter(Boolean).join(" "))) +
+      '<td class="adm-fecha">' + esc(F.corta(x.fecha)) + (x.origen && x.origen.tipo === "web" ? '<br><span class="etiqueta">Web</span>' : "") + "</td>" +
+      '<th scope="row">' + (pend && W.puedeEditar("socios")
+        ? '<button type="button" class="btn-enlace enlace-tabla" data-accion="editar" data-id="' + esc(x.id) + '" title="Editar la solicitud">' + esc(nombreDe(x)) + "</button>"
+        : esc(nombreDe(x))) +
       (x.presentadoPor ? '<br><span class="detalle">Presentado por ' + esc(x.presentadoPor) + "</span>" : "") + resuelta + "</th>" +
-      '<td class="adm-tipo">' + esc(nombreTipo(c.config, x.tipoSocioId)) + "</td>" +
-      '<td class="adm-estado"><span class="estado ' + CLASE_ESTADO[x.estado] + '">' + esc(A.ESTADOS[x.estado]) + "</span></td>" +
+      '<td class="adm-tipo">' + esc(x.tipoSocioId ? nombreTipo(c.config, x.tipoSocioId) : "Sin elegir") + "</td>" +
+      '<td class="adm-estado">' + (pend ? vistosHtml(x) : '<span class="estado ' + CLASE_ESTADO[x.estado] + '">' + esc(A.ESTADOS[x.estado]) + "</span>") + "</td>" +
       '<td class="solo-muy-ancho">' + (x.email ? esc(x.email) : "") + (x.telefono ? '<br><span class="detalle">' + esc(x.telefono) + "</span>" : "") + "</td>" +
       '<td class="celda-acciones">' + acciones + "</td></tr>";
   }
 
   async function pintarAdmisiones(cont, datos) {
+    // Lo que haya llegado del formulario de la web, antes de pintar
+    if (WA.Sesion.modo === "abierta") { try { await WA.Sesion.recogerBuzon(); } catch (e) { console.warn(e); } }
     var c = await cargar(datos);
     var lista = A.ordenar(c.solicitudes);
     var pendientes = lista.filter(function (x) { return x.estado === "pendiente"; }).length;
     cont.innerHTML =
       '<div class="cabecera-pagina"><h1>Socios</h1><button type="button" class="btn btn-primario" id="a-nueva">Nueva solicitud</button></div>' +
-      '<p class="intro">' + (pendientes ? pendientes + (pendientes === 1 ? " solicitud pendiente" : " solicitudes pendientes") + " de decidir." : "Ninguna solicitud pendiente.") +
-      " Al admitir a alguien se le da de alta como socio, con su número y la fecha del acuerdo.</p>" +
+      '<p class="intro">' + (pendientes ? pendientes + (pendientes === 1 ? " solicitud pendiente." : " solicitudes pendientes.") : "Ninguna solicitud pendiente.") +
+      " Las del formulario de la web llegan solas. Con el visto bueno de Secretaría (datos) y el de Tesorería (pago), en cualquier orden, es socio: número, alta y su primera cuota pagada.</p>" +
       pestanas("admisiones", c) + '<div id="a-lista">' +
       (lista.length
         ? '<div class="tabla-envoltorio"><table class="tabla tabla-admisiones"><caption class="sr">Solicitudes de admisión</caption><thead><tr>' +
-          '<th scope="col">Pedida</th><th scope="col">Nombre</th><th scope="col">Tipo</th><th scope="col">Estado</th><th scope="col" class="solo-muy-ancho">Contacto</th><th scope="col"><span class="sr">Acciones</span></th>' +
+          '<th scope="col">Pedida</th><th scope="col">Nombre</th><th scope="col">Tipo</th><th scope="col">Vistos buenos</th><th scope="col" class="solo-muy-ancho">Contacto</th><th scope="col"><span class="sr">Acciones</span></th>' +
           "</tr></thead><tbody>" + lista.map(function (x) { return filaSolicitud(x, c); }).join("") + "</tbody></table></div>"
-        : '<section class="tarjeta"><p class="vacio">Aún no hay solicitudes. Cuando alguien pida hacerse socio, apúntalo aquí con «Nueva solicitud»; ' +
-          "la junta decide después si se admite.</p></section>") + "</div>" +
+        : '<section class="tarjeta"><p class="vacio">Aún no hay solicitudes. Llegan solas desde el formulario de la web; también se pueden apuntar a mano con «Nueva solicitud».</p></section>') + "</div>" +
       '<p class="detalle">Quién decide las admisiones y con qué requisitos lo fijan vuestros estatutos. ' +
       "Las solicitudes no admitidas guardan datos personales: bórralas cuando ya no hagan falta.</p>";
 
@@ -485,11 +504,132 @@
       if (!x) return;
       var accion = b.getAttribute("data-accion");
       if (accion === "editar") editarSolicitud(datos, c, x);
-      else if (accion === "admitir") admitirSolicitud(datos, c, x);
+      else if (accion === "ver") verSolicitud(datos, c, x);
+      else if (accion === "visto-secretaria") vistoSecretaria(datos, c, x);
+      else if (accion === "visto-tesoreria") vistoTesoreria(datos, c, x);
       else if (accion === "rechazar") rechazarSolicitud(datos, x);
       else if (accion === "reabrir") guardarSolicitud(datos, A.reabrir(x), "Solicitud pendiente otra vez.");
       else if (accion === "borrar") borrarSolicitud(datos, x);
     });
+  }
+
+  /** Todo lo de una solicitud, con su justificante. */
+  async function verSolicitud(datos, c, x) {
+    var fila = function (k, v) { return v ? "<dt>" + esc(k) + "</dt><dd>" + v + "</dd>" : ""; };
+    var co = x.consentimientos || {};
+    var docs = (await datos.listar("documentos")).filter(function (d) { return d.id === x.justificanteId || (d.vinculos || []).some(function (v) { return v.tipo === "solicitud" && v.id === x.id; }); });
+    var dup = A.coincidencias(x, c.socios, c.solicitudes);
+    var r = await UI.dialogo({
+      titulo: nombreDe(x),
+      contenido: (dup.socios.length ? '<p class="campo-error">Coincide con un socio: ' + esc(S.nombreCompleto(dup.socios[0])) + " (n.º " + esc(dup.socios[0].numero) + ").</p>" : "") +
+        (dup.solicitudes.length ? '<p class="campo-error">Hay otra solicitud pendiente con el mismo documento o correo.</p>' : "") +
+        '<dl class="lista-datos">' +
+        fila("Pedida", esc(F.corta(x.fecha)) + (x.origen && x.origen.tipo === "web" ? " · formulario de la web" : "")) +
+        fila("Documento", esc([x.tipoDocumento, x.documento].filter(Boolean).join(" "))) +
+        fila("Nacimiento", x.fechaNacimiento ? esc(F.corta(x.fechaNacimiento)) + (S.esMenor && S.esMenor({ fechaNacimiento: x.fechaNacimiento }, F.hoy()) ? " (menor de edad)" : "") : "") +
+        fila("Localidad", esc(x.localidad)) + fila("Correo", esc(x.email)) + fila("Teléfono", esc(x.telefono)) +
+        fila("Le interesa", esc((x.intereses || []).join(", ") + (x.interesesMas ? ". " + x.interesesMas : ""))) +
+        fila("Qué espera", esc(x.expectativas)) +
+        fila("Tutor", x.tutor && x.tutor.nombre ? esc([x.tutor.nombre, x.tutor.documento, x.tutor.telefono, x.tutor.email, x.tutor.relacion].filter(Boolean).join(" · ")) : "") +
+        fila("Domiciliación", x.iban ? esc("IBAN acabado en " + String(x.iban).slice(-4) + (x.titularCuenta ? " · " + x.titularCuenta : "") + (x.mandatoFecha ? " · autoriza el cargo" : "")) : "") +
+        fila("Protección de datos", co.proteccionDatos ? "Aceptada el " + esc(F.corta(co.proteccionDatos)) : (x.origen ? "<strong>No consta</strong>" : "")) +
+        fila("Novedades por correo", co.comunicaciones ? "Sí" : "") + fila("Fotos", co.imagen ? "Acepta salir" : "") +
+        fila("Notas", esc(x.notas)) +
+        Object.keys(A.VISTOS).map(function (k) {
+          var v = x.vistos && x.vistos[k];
+          return fila("Visto bueno de " + A.VISTOS[k], v ? esc(v.por + " · " + F.corta(v.fecha) + (v.pago ? " · pago del " + F.corta(v.pago.fecha) + " (" + v.pago.forma + ")" : "") + (v.notas ? " · " + v.notas : "")) : "Falta");
+        }).join("") + "</dl>",
+      botones: (docs.length ? [{ texto: "Ver justificante", valor: "justificante" }] : []).concat([{ texto: "Cerrar", valor: "cancelar", estilo: "btn-primario" }]),
+    });
+    if (r.valor === "justificante") await WA.DocsUI.abrir(datos, docs[0]);
+  }
+
+  async function vistoSecretaria(datos, c, x) {
+    if (x.vistos && x.vistos.secretaria) {
+      if (await UI.confirmar("¿Quitar el visto bueno de Secretaría?", { titulo: "Quitar visto bueno", aceptar: "Quitar" })) guardarSolicitud(datos, A.quitarVisto(x, "secretaria"), "Visto bueno quitado.");
+      return;
+    }
+    var tipos = (c.config.tiposSocio || []).filter(function (t) { return t.activo !== false; }).map(function (t) { return [t.id, t.nombre + (t.cuota ? " · " + D.formatear(t.cuota) : "")]; });
+    var dup = A.coincidencias(x, c.socios, c.solicitudes);
+    var r = await UI.dialogo({
+      titulo: "Visto bueno de Secretaría",
+      contenido: "<p>Para <strong>" + esc(nombreDe(x)) + "</strong>. Confirma que los datos están completos y bien, que ha aceptado la protección de datos y que no era socio ya.</p>" +
+        (dup.socios.length ? '<p class="campo-error">Ojo: coincide con ' + esc(S.nombreCompleto(dup.socios[0])) + " (n.º " + esc(dup.socios[0].numero) + ").</p>" : "") +
+        '<form class="formulario" novalidate><div class="rejilla">' +
+        UI.campo({ nombre: "tipoSocioId", etiqueta: "Tipo de socio", tipo: "select", valor: x.tipoSocioId || (tipos[0] || [""])[0], opciones: tipos, requerido: true }) +
+        UI.campo({ nombre: "notas", etiqueta: "Notas (opcional)", valor: "" }) + "</div></form>",
+      botones: [{ texto: "Cancelar", valor: "cancelar" }, { texto: "Dar el visto bueno", valor: "enviar", estilo: "btn-primario" }],
+    });
+    if (r.valor !== "enviar") return;
+    var nueva = A.darVisto(Object.assign({}, x, { tipoSocioId: r.datos.tipoSocioId }), "secretaria", { por: WA.Sesion.firma, fecha: F.hoy(), notas: r.datos.notas });
+    await despuesDelVisto(datos, c, nueva, "secretaria");
+  }
+
+  async function vistoTesoreria(datos, c, x) {
+    if (x.vistos && x.vistos.tesoreria) {
+      if (await UI.confirmar("¿Quitar el visto bueno de Tesorería?", { titulo: "Quitar visto bueno", aceptar: "Quitar" })) {
+        await WA.Sesion.comoSeccion("cuotas", function () { return datos.guardar("solicitudes", A.quitarVisto(x, "tesoreria")); });
+        UI.aviso("Visto bueno quitado.");
+        WA.App.repintar();
+      }
+      return;
+    }
+    var r = await UI.dialogo({
+      titulo: "Pago recibido",
+      contenido: "<p>Para <strong>" + esc(nombreDe(x)) + "</strong>. Comprueba en el banco que ha llegado y que coincide con el justificante" + (x.justificanteId ? " (en «Ver»)" : "") + ".</p>" +
+        '<form class="formulario" novalidate><div class="rejilla">' +
+        UI.campo({ nombre: "fecha", etiqueta: "Fecha del pago", tipo: "date", valor: x.fecha, requerido: true }) +
+        UI.campo({ nombre: "forma", etiqueta: "Forma de pago", tipo: "select", valor: "Transferencia", opciones: S.FORMAS_PAGO }) +
+        UI.campo({ nombre: "referencia", etiqueta: "Referencia (opcional)", valor: "" }) +
+        UI.campo({ nombre: "notas", etiqueta: "Notas (opcional)", valor: "" }) + "</div></form>",
+      botones: [{ texto: "Cancelar", valor: "cancelar" }, { texto: "Dar el visto bueno", valor: "enviar", estilo: "btn-primario" }],
+      validar: function (form) { var ok = F.esValida(form.elements.fecha.value); UI.marcarError(form, "fecha", ok ? "" : "Pon la fecha del pago."); return ok; },
+    });
+    if (r.valor !== "enviar") return;
+    var nueva = A.darVisto(x, "tesoreria", { por: WA.Sesion.firma, fecha: F.hoy(), notas: r.datos.notas,
+      pago: { fecha: r.datos.fecha, forma: r.datos.forma, referencia: r.datos.referencia } });
+    await despuesDelVisto(datos, c, nueva, "tesoreria");
+  }
+
+  /** Guarda el visto bueno; si ya están los dos, da de alta. Avisa a quien falte. */
+  async function despuesDelVisto(datos, c, sol, quien) {
+    var otro = quien === "secretaria" ? "tesoreria" : "secretaria";
+    var papeles = { secretaria: ["Secretaría"], tesoreria: ["Tesorería", "Vicetesorería"] };
+    if (A.faltan(sol).length) {
+      await WA.Sesion.comoSeccion(quien === "tesoreria" ? "cuotas" : "socios", function () { return datos.guardar("solicitudes", sol); });
+      await WA.AvisosUI.enviar(datos, { papeles: papeles[otro], tipo: "solicitud", enlace: "#/socios/admisiones",
+        texto: A.VISTOS[quien] + " ha dado el visto bueno a la solicitud de " + nombreDe(sol) + ". Falta el de " + A.VISTOS[otro] + "." }).catch(function () {});
+      UI.aviso("Visto bueno dado. Falta el de " + A.VISTOS[otro] + ".");
+      WA.App.repintar();
+      return;
+    }
+    var socio = await WA.Sesion.comoSistema(function () { return darDeAltaConVistos(datos, c, sol); });
+    await WA.AvisosUI.enviar(datos, { papeles: papeles.secretaria.concat(papeles.tesoreria), tipo: "alta", enlace: "#/socios/ficha/" + encodeURIComponent(socio.id),
+      texto: nombreDe(sol) + " ya es socio (n.º " + socio.numero + ")." }).catch(function () {});
+    UI.aviso("Con los dos vistos buenos: socio n.º " + socio.numero + ".");
+    location.hash = "#/socios/ficha/" + encodeURIComponent(socio.id);
+  }
+
+  /** El alta: socio con número, solicitud admitida y su primera cuota, pagada. */
+  async function darDeAltaConVistos(datos, c, sol) {
+    var fecha = A.fechaCompleta(sol);
+    var res = A.admitir(sol, { fecha: fecha, acuerdo: "vistos buenos de Secretaría y Tesorería", socios: c.socios, contador: c.config.siguienteNumeroSocio });
+    var socio = await datos.guardar("socios", res.socio);
+    var config = await datos.leer("config");
+    config.siguienteNumeroSocio = Math.max(+config.siguienteNumeroSocio || 1, res.contador);
+    await datos.escribir("config", config);
+    await datos.guardar("solicitudes", Object.assign(res.solicitud, { socioId: socio.id }));
+    var tipo = (config.tiposSocio || []).filter(function (t) { return t.id === socio.tipoSocioId; })[0];
+    var pago = sol.vistos.tesoreria.pago;
+    if (tipo && pago) {
+      var periodo = C.periodoDeFecha(tipo.periodicidad || "anual", socio.fechaAlta);
+      var g = C.generar({ periodo: periodo.clave, socios: [socio], tipos: config.tiposSocio, cuotas: await datos.listar("cuotas") });
+      if (g.nuevas.length === 1) {
+        await datos.guardar("cuotas", C.registrarPago(g.nuevas[0], { fecha: pago.fecha, forma: S.FORMAS_PAGO.indexOf(pago.forma) >= 0 ? pago.forma : "Transferencia",
+          cuentaId: C.cuentaPorDefecto(pago.forma, config.cuentas), referencia: pago.referencia || "Alta de socio" }));
+      }
+    }
+    return socio;
   }
 
   async function guardarSolicitud(datos, x, texto) {
@@ -542,32 +682,6 @@
     guardarSolicitud(datos, nueva, x ? "Solicitud guardada." : "Solicitud apuntada.");
   }
 
-  async function admitirSolicitud(datos, c, x) {
-    var r = await UI.dialogo({
-      titulo: "Admitir a " + [x.nombre, x.apellidos].join(" ").trim(),
-      contenido: '<form class="formulario" novalidate><div class="rejilla">' +
-        UI.campo({ nombre: "fecha", etiqueta: "Fecha del acuerdo", tipo: "date", valor: F.hoy() >= x.fecha ? F.hoy() : x.fecha, requerido: true, ayuda: "Será su fecha de alta." }) +
-        UI.campo({ nombre: "acuerdo", etiqueta: "Quién lo acordó", valor: "", lista: ["Junta directiva", "Asamblea general"] }) +
-        "</div><p>Se le dará de alta como socio n.º <strong>" + esc(S.siguienteNumero(c.socios, c.config.siguienteNumeroSocio)) + "</strong>, " +
-        "con los datos de la solicitud. Después podrás completar su ficha (dirección, cuenta, consentimientos).</p></form>",
-      botones: [{ texto: "Cancelar", valor: "cancelar" }, { texto: "Admitir y dar de alta", valor: "enviar", estilo: "btn-primario" }],
-      validar: function (form) {
-        var f = form.elements.fecha.value, ok = F.esValida(f) && f >= x.fecha;
-        UI.marcarError(form, "fecha", ok ? "" : "Pon una fecha válida, no anterior a la solicitud (" + F.corta(x.fecha) + ").");
-        return ok;
-      },
-    });
-    if (r.valor !== "enviar") return;
-    var res = A.admitir(x, { fecha: r.datos.fecha, acuerdo: r.datos.acuerdo, socios: c.socios, contador: c.config.siguienteNumeroSocio });
-    var socio = await datos.guardar("socios", res.socio);
-    c.config.siguienteNumeroSocio = res.contador;
-    await datos.escribir("config", c.config);
-    await datos.guardar("solicitudes", Object.assign(res.solicitud, { socioId: socio.id }));
-    UI.aviso("Admitido: socio n.º " + socio.numero + ". Completa su ficha.");
-    await ofrecerCuotaActual(datos, socio, c);
-    location.hash = "#/socios/ficha/" + encodeURIComponent(socio.id);
-  }
-
   async function rechazarSolicitud(datos, x) {
     var r = await UI.dialogo({
       titulo: "No admitir a " + [x.nombre, x.apellidos].join(" ").trim(),
@@ -584,7 +698,10 @@
       },
     });
     if (r.valor !== "enviar") return;
-    guardarSolicitud(datos, A.rechazar(x, r.datos.fecha, r.datos.motivo, r.datos.acuerdo), "Solicitud no admitida.");
+    var no = A.rechazar(x, r.datos.fecha, r.datos.motivo, r.datos.acuerdo);
+    await WA.Sesion.comoSeccion(WA.Sesion.puedeEditar("socios") ? "socios" : "cuotas", function () { return datos.guardar("solicitudes", no); });
+    UI.aviso("Solicitud no admitida.");
+    WA.App.repintar();
   }
 
   async function borrarSolicitud(datos, x) {

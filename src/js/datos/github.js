@@ -52,6 +52,16 @@
     return { sha: j.sha, texto: await bruto.text() };
   }
 
+  /** Lo que hay en una carpeta: [{ name, path, sha, size }] (vacía si no existe). */
+  async function listar(token, id, ruta) {
+    var res = await fetch(url(id, ruta) + "?ref=" + E().repo(id).branch + "&_=" + Date.now(), { headers: cabeceras(token), cache: "no-store" });
+    if (res.status === 401 || res.status === 403) throw fallo("El token de GitHub no puede leer " + nombre(id) + ".", "AUTH");
+    if (res.status === 404) return [];
+    if (!res.ok) throw new Error("GitHub GET " + res.status);
+    var j = await res.json();
+    return Array.isArray(j) ? j.filter(function (x) { return x.type !== "dir"; }).map(function (x) { return { name: x.name, path: x.path, sha: x.sha, size: x.size }; }) : [];
+  }
+
   /** Escribe (sha = el que había, o null si es nuevo). Devuelve el sha nuevo. */
   async function escribir(token, id, ruta, texto, sha, mensaje) {
     var cuerpo = { message: mensaje || "Intranet ABIES: datos cifrados", content: b64enc(texto), branch: E().repo(id).branch };
@@ -97,6 +107,7 @@
     DATOS: "datos.enc", ACCESOS: "accesos.json",
     llavero: function (usuario) { return "personas/" + usuario + ".json"; },
     adjunto: function (id) { return "adjuntos/" + id + ".enc"; },
-    acceso: acceso, leer: leer, escribir: escribir, sustituir: sustituir, borrar: borrar,
+    CLAVE_BUZON: "clave-publica.json", CARPETA_SOCIOS: "socios",
+    acceso: acceso, leer: leer, listar: listar, escribir: escribir, sustituir: sustituir, borrar: borrar,
   };
 })(typeof self !== "undefined" ? self : this);

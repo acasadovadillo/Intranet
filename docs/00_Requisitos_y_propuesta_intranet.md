@@ -10,7 +10,7 @@
 | Dónde vive | Fuera de SweetSuite. **El código es de Alberto** y se queda en su cuenta de GitHub (ABIES lo usa con licencia); **los datos son de ABIES** y van en una organización de GitHub de la asociación |
 | Coste | **0 €**: GitHub y Google gratuitos, **sin servidor** |
 | Quién tiene cuenta | **Junta directiva y coordinadores de departamento** (unas 10–15 personas). Ni voluntarios ni socios |
-| Altas de socios | Siguen con el **formulario de Google**. Una automatización pasa cada respuesta a la intranet, y allí dan el visto bueno **Secretaría y Tesorería**, como en el Excel de ahora |
+| Altas de socios | **Cambio del 27/11/2026 (reunión con Presidencia):** un **formulario propio en la web de ABIES** que cifra los datos en el navegador; el cartero (Apps Script) solo los deja en el buzón de GitHub. En la intranet dan el visto bueno **Secretaría y Tesorería**, como en el Excel de ahora. Ya no hace falta el formulario de Google |
 | Contabilidad | **Vuelve de Solvento** a la intranet, como módulo de Tesorería |
 | Avisos | **Dentro de la app y por correo** |
 
@@ -335,7 +335,7 @@ Pendiente: quiénes son los dos propietarios de la organización de ABIES y el t
 |---|---|---|
 | 0 | **Preparar:** recopilar §2, la licencia de uso, crear la organización de GitHub de ABIES (con dos propietarios) y la cuenta de servicio | La junta valida la matriz de permisos |
 | 1 ✅ | **Base:** Agora sale de SweetSuite a su propio repositorio, con entrada propia, personas, papeles y departamentos, compartimentos y llaves, tokens en el llavero y avisos en la app | Cada persona entra y solo ve su menú |
-| 2 | **Altas de socios:** el cartero (formulario → buzón → correo), las solicitudes con doble visto bueno y la migración de la BD de socios | Una solicitud de prueba llega sola y, con los dos vistos buenos, sale el socio con su número |
+| 2 ✅ | **Altas de socios:** formulario de la web (cifra en el navegador) → cartero → buzón → correo; solicitudes con doble visto bueno; alta con la primera cuota pagada. Falta la migración de la BD de socios (con la copia de Agora) | Una solicitud de prueba llega sola y, con los dos vistos buenos, sale el socio con su número |
 | 3 | **Gastos y Tesorería:** buzón de facturas, reembolsos y el dinero traído de Solvento | Un coordinador sube un ticket y a Tesorería le llega el correo; los saldos cuadran con Solvento |
 | 4 | **Actividades completas**, con inscripciones por Google Forms a través del cartero | Una actividad real pasa por todo el flujo |
 | 5 | **Gobierno, Materiales, Comunicación e Investigación** | Cada coordinador lleva su área aquí |

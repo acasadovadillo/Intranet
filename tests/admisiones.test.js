@@ -45,3 +45,41 @@ test("ordenadas: las pendientes primero, de la más antigua a la más nueva", ()
   ]);
   assert.deepEqual(l.map((x) => x.id), ["c", "b", "d", "a"]);
 });
+
+test("doble visto bueno: Secretaría y Tesorería, en cualquier orden", () => {
+  const A = require("../src/js/logica/admisiones.js");
+  let s = Object.assign(A.vacia("2026-11-20"), { id: "x", nombre: "Ana", tipoSocioId: "socio" });
+  assert.deepEqual(A.faltan(s), ["secretaria", "tesoreria"]);
+  assert.throws(() => A.darVisto(s, "tesoreria", { fecha: "2026-11-21", por: "Luis" }), /pago/);
+  s = A.darVisto(s, "tesoreria", { fecha: "2026-11-22", por: "Luis · Tesorería", pago: { fecha: "2026-11-20", forma: "Transferencia" } });
+  assert.deepEqual(A.faltan(s), ["secretaria"]);
+  assert.equal(A.fechaCompleta(s), "");
+  s = A.darVisto(s, "secretaria", { fecha: "2026-11-21", por: "Sara · Secretaría" });
+  assert.deepEqual(A.faltan(s), []);
+  assert.equal(A.fechaCompleta(s), "2026-11-22");
+  assert.deepEqual(A.faltan(A.quitarVisto(s, "secretaria")), ["secretaria"]);
+  const sinTipo = Object.assign(A.vacia("2026-11-20"), { nombre: "Eva" });
+  assert.throws(() => A.darVisto(sinTipo, "secretaria", { fecha: "2026-11-21" }), /tipo de socio/);
+});
+
+test("del formulario de la web a la solicitud, y de ahí al socio", () => {
+  const A = require("../src/js/logica/admisiones.js");
+  const f = { nombre: " Ana ", apellidos: "Pérez", tipoDocumento: "DNI", documento: "12345678-z", fechaNacimiento: "1990-05-01",
+    email: "ANA@correo.es", telefono: "600000000", localidad: "Leganés", intereses: ["Aves", "Hongos"], expectativas: "Salidas de campo",
+    proteccionDatos: true, comunicaciones: true, imagen: false, iban: "ES91 2100 0418 4502 0005 1332", titularCuenta: "Ana Pérez", mandato: true, enviada: "2026-11-25T10:00:00Z" };
+  const s = A.desdeFormulario(f, { id: "web-1", archivo: "socios/1.enc", recibida: "2026-11-25T10:00:05Z", justificanteId: "just-1" });
+  assert.equal(s.nombre, "Ana");
+  assert.equal(s.documento, "12345678Z");
+  assert.equal(s.email, "ana@correo.es");
+  assert.equal(s.fecha, "2026-11-25");
+  assert.equal(s.consentimientos.proteccionDatos, "2026-11-25");
+  assert.equal(s.origen.tipo, "web");
+  assert.equal(s.estado, "pendiente");
+  const r = A.admitir(Object.assign(s, { tipoSocioId: "socio" }), { fecha: "2026-11-26", socios: [], contador: 7 });
+  assert.equal(r.socio.numero, 7);
+  assert.equal(r.socio.direccion.municipio, "Leganés");
+  assert.equal(r.socio.formaPago, "Domiciliación");
+  assert.equal(r.socio.mandatoFecha, "2026-11-25");
+  assert.equal(r.socio.mandatoReferencia, "ABIES-00007");
+  assert.ok(r.socio.notas.includes("Aves"));
+});

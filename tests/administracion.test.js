@@ -4,7 +4,7 @@ const L = require("../src/js/datos/llaves.js");
 const A = require("../src/js/datos/administracion.js");
 
 const RAPIDO = { iter: 1000 };
-const TOKENS = { lectura: "t-lectura", comun: "t-comun", socios: "t-socios", tesoreria: "t-tesoreria", actividades: "t-actividades", gobierno: "t-gobierno", llaves: "t-llaves" };
+const TOKENS = { lectura: "t-lectura", comun: "t-comun", socios: "t-socios", tesoreria: "t-tesoreria", actividades: "t-actividades", gobierno: "t-gobierno", buzon: "t-buzon", llaves: "t-llaves" };
 
 async function intranet() {
   return A.crearIntranet({ usuario: "Alberto", nombre: "Alberto", email: "a@abies.es", contrasena: "admin", papeles: [{ papel: "Presidencia" }], tokens: TOKENS }, RAPIDO);
@@ -109,4 +109,18 @@ test("cambiar un token: llega a quien le toca", async () => {
   const suyo = await entra(e2, alta);
   assert.equal(suyo.tokens.actividades, "t-actividades-2");
   assert.equal(A.revisarTokens(e2).find((t) => t.repo === "actividades").rotar, false);
+});
+
+test("el buzón de socios se crea con la intranet y se rehace si la llave de socios rota", async () => {
+  const r = await intranet();
+  const b1 = r.estado.accesos.buzones.socios;
+  assert.ok(b1 && b1.kid && b1.publica);
+  const alta = await A.alta(r.estado, { usuario: "sara", nombre: "Sara", papeles: [{ papel: "Secretaría" }] }, RAPIDO);
+  assert.equal(alta.estado.accesos.buzones.socios.kid, b1.kid, "sin rotar, el mismo");
+  const suyo = await entra(alta.estado, alta);
+  assert.ok(suyo.tokens.buzon, "quien escribe en socios recoge el buzón");
+  const e2 = await A.baja(alta.estado, "sara");
+  assert.notEqual(e2.accesos.buzones.socios.kid, b1.kid, "rotó socios: buzón nuevo");
+  const coord = await A.alta(e2, { usuario: "nora", nombre: "Nora", papeles: [{ papel: "Coordinación" }] }, RAPIDO);
+  assert.equal((await entra(coord.estado, coord)).tokens.buzon, undefined, "quien no lleva socios, no");
 });

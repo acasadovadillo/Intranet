@@ -8,11 +8,12 @@
   "use strict";
   var WA = raiz.WA, UI = WA.UI, esc = UI.esc;
   var $ = function (id) { return document.getElementById(id); };
-  var REPOS = ["lectura", "llaves", "comun", "socios", "tesoreria", "actividades", "gobierno"];
+  var REPOS = ["lectura", "llaves", "comun", "socios", "tesoreria", "actividades", "gobierno", "buzon"];
   var NOMBRE_TOKEN = {
     lectura: "Lectura (todos los repositorios de datos, solo leer)",
     llaves: "datos-llaves (escribir)", comun: "datos-comun (escribir)", socios: "datos-socios (escribir)",
     tesoreria: "datos-tesoreria (escribir)", actividades: "datos-actividades (escribir)", gobierno: "datos-gobierno (escribir)",
+    buzon: "datos-buzon (escribir: el formulario de la web)",
   };
 
   function marco(titulo, sub, cuerpo) {

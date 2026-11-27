@@ -6,11 +6,14 @@ Sirve la intranet en http://localhost:4600 y hace de GitHub para ella, sin salir
 de este ordenador (adaptado del de SweetSuite):
 
   /__dev/api/repos/<owner>/<repo>                   el repositorio: si el token llega, y si puede escribir
-  /__dev/api/repos/<owner>/<repo>/contents/<ruta>  como la API de contenidos (GET, PUT y DELETE)
+  /__dev/api/repos/<owner>/<repo>/contents/<ruta>  como la API de contenidos (GET, PUT y DELETE;
+                                                    GET de una carpeta, su lista)
+  /__dev/cartero                                    hace del cartero (tools/cartero/Codigo.gs):
+                                                    GET ?que=clave y POST de un sobre al buzón
 
 Los repositorios son carpetas de dev-data/ (que git ignora), todos privados:
   datos-llaves-dev, datos-comun-dev, datos-socios-dev, datos-tesoreria-dev,
-  datos-actividades-dev, datos-gobierno-dev
+  datos-actividades-dev, datos-gobierno-dev, datos-buzon-dev
 
 Los tokens imitan los fine-grained de GitHub, para probar los permisos:
   dev            lee y escribe en todos
@@ -42,9 +45,10 @@ RAIZ = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DATOS = os.path.join(RAIZ, "dev-data")
 PUERTO = 4600
 LIMITE_API = 1024 * 1024
-REPOS = ("llaves", "comun", "socios", "tesoreria", "actividades", "gobierno")
+REPOS = ("llaves", "comun", "socios", "tesoreria", "actividades", "gobierno", "buzon")
 PERMITIDOS = {"/", "/index.html", "/manifest.json"}
-PREFIJOS = ("/src/", "/img/")
+PREFIJOS = ("/src/", "/img/", "/formulario/")
+MAX_SOBRE = 7 * 1024 * 1024
 TOKENS_REALES = ("github_pat_", "ghp_", "gho_", "ghs_", "ghu_", "ghr_")
 
 
@@ -157,6 +161,17 @@ class Manejador(SimpleHTTPRequestHandler):
                 f = ruta_datos(repo, ruta)
             except ValueError:
                 return self._json(400, {"message": "ruta no válida"})
+            if os.path.isdir(f):
+                lista = []
+                for nombre in sorted(os.listdir(f)):
+                    c = os.path.join(f, nombre)
+                    if nombre.startswith(".") or nombre.endswith(".tmp"):
+                        continue
+                    es_dir = os.path.isdir(c)
+                    d = b"" if es_dir else open(c, "rb").read()
+                    lista.append({"name": nombre, "path": ruta.rstrip("/") + "/" + nombre, "sha": "" if es_dir else sha_git(d),
+                                  "size": len(d), "type": "dir" if es_dir else "file"})
+                return self._json(200, lista)
             if not os.path.isfile(f):
                 return self._json(404, {"message": "Not Found"})
             datos = open(f, "rb").read()
@@ -166,6 +181,8 @@ class Manejador(SimpleHTTPRequestHandler):
             return self._json(200, {"name": os.path.basename(f), "path": ruta, "sha": sha_git(datos),
                                     "size": len(datos), "encoding": "none" if grande else "base64",
                                     "content": "" if grande else base64.b64encode(datos).decode()})
+        if p == "/__dev/cartero":
+            return self._cartero_get()
         if p in PERMITIDOS or p.startswith(PREFIJOS):
             if ".." in p.split("/") or "/tools/" in p:
                 return self._bytes(404, b"404: Not Found")
@@ -175,9 +192,50 @@ class Manejador(SimpleHTTPRequestHandler):
     def do_HEAD(self):
         return self.do_GET()
 
+    # ── El cartero (lo que en producción hace Google Apps Script) ──
+    def _cartero_get(self):
+        f = os.path.join(DATOS, "datos-buzon-dev", "clave-publica.json")
+        if not os.path.isfile(f):
+            return self._json(200, {"ok": False, "error": "No hay clave del buzón: entra antes en la intranet con la Administración."})
+        c = json.load(open(f, encoding="utf-8"))
+        return self._json(200, {"ok": True, "kid": c.get("kid"), "publica": c.get("publica")})
+
+    def _cartero_post(self):
+        largo = int(self.headers.get("Content-Length") or 0)
+        if not largo or largo > MAX_SOBRE:
+            return self._json(200, {"ok": False, "error": "Envío vacío o demasiado grande."})
+        try:
+            cuerpo = json.loads(self.rfile.read(largo))
+        except json.JSONDecodeError:
+            return self._json(200, {"ok": False, "error": "El envío no tiene la forma esperada."})
+        if cuerpo.get("web"):
+            return self._json(200, {"ok": True})
+        s = cuerpo.get("sobre") or {}
+        bien = s.get("tipo") == "abies-sobre" and s.get("v") == 1 and all(isinstance(s.get(k), str) for k in ("kid", "ct", "iv", "sal")) and isinstance(s.get("epk"), dict)
+        if not bien:
+            return self._json(200, {"ok": False, "error": "El envío no tiene la forma esperada."})
+        clave = os.path.join(DATOS, "datos-buzon-dev", "clave-publica.json")
+        if not os.path.isfile(clave) or json.load(open(clave, encoding="utf-8")).get("kid") != s["kid"]:
+            return self._json(200, {"ok": False, "error": "La clave ha cambiado: recarga la página y vuelve a enviarlo."})
+        ident = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S") + "-" + hashlib.sha1(os.urandom(8)).hexdigest()[:8]
+        limpio = {"v": 1, "tipo": "abies-sobre", "kid": s["kid"], "epk": {k: s["epk"].get(k) for k in ("kty", "crv", "x", "y")}, "sal": s["sal"], "iv": s["iv"], "ct": s["ct"]}
+        destino = os.path.join(DATOS, "datos-buzon-dev", "socios", ident + ".enc")
+        os.makedirs(os.path.dirname(destino), exist_ok=True)
+        datos = json.dumps(limpio).encode("utf-8")
+        with open(destino, "wb") as out:
+            out.write(datos)
+        apuntar("datos-buzon-dev", "socios/" + ident + ".enc", "Cartero: solicitud de socio " + ident, len(datos))
+        sys.stderr.write("  [cartero] CORREO: «ABIES · Nueva solicitud de socio» (sin datos personales)\n")
+        return self._json(200, {"ok": True, "id": ident})
+
     def _cuerpo(self):
         largo = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(largo) or b"{}")
+
+    def do_POST(self):
+        if unquote(urlparse(self.path).path) == "/__dev/cartero":
+            return self._cartero_post()
+        return self._json(404, {"message": "Not Found"})
 
     def do_PUT(self):
         dest = self._api() if unquote(urlparse(self.path).path).startswith("/__dev/api/") else None

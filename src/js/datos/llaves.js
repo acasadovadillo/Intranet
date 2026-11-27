@@ -19,6 +19,7 @@
  *   llaves[compartimento] = [{ id, version, creado, para: { usuario: caja }, anteriores }]
  *   tokens[repo] = { version, para: { usuario: caja }, rotar }
  *   recuperacion = { kid, publica, privada }   (la privada, con la clave de recuperación)
+ *   buzones.socios = { kid, publica, privada, anteriores }   el BUZÓN de socios (ver abajo)
  *   directorio = nombres, correos y papeles, cifrados con la llave de «comun»
  *
  *   Cada «caja» es una llave (o un token) envuelta para la pública de una
@@ -315,6 +316,57 @@
     return JSON.parse(dec.decode(await descifrar(caja, await claveAES(l.bytes))));
   }
 
+  // ── Buzones: lo que llega de fuera (el formulario de alta de la web) ────
+  /*
+   * Un buzón es un par de claves ECDH. La pública se publica (la usa el
+   * formulario de la web para cerrar el SOBRE en el navegador de quien lo
+   * rellena); la privada va cifrada con la llave del compartimento al que
+   * pertenece (socios), así que solo la abre quien lee socios. Si esa llave
+   * rota, el buzón se rehace con un par nuevo y los de antes van dentro
+   * («anteriores»), para poder abrir los sobres que llegaron antes del cambio.
+   *
+   * SOBRE: { v: 1, tipo: "abies-sobre", kid, epk, sal, iv, ct } (lo de envolverPara).
+   */
+  async function crearBuzon(llave, deAntes) {
+    var par = await nuevoPar();
+    var clave = await claveAES(llave.bytes);
+    var anteriores = deAntes && deAntes.length ? Object.assign({ llave: llave.id }, await cifrar(enc.encode(JSON.stringify(deAntes)), clave)) : null;
+    return { kid: par.kid, publica: par.publica, creado: ahora(),
+      privada: Object.assign({ llave: llave.id }, await cifrar(enc.encode(JSON.stringify(par.privadaJwk)), clave)), anteriores: anteriores };
+  }
+  /** Las privadas del buzón (la actual y las de antes) como [{ kid, jwk }]. llaves: las del compartimento. */
+  async function privadasBuzon(buzon, llaves) {
+    var abrir = async function (caja) {
+      var l = llaves.todas.filter(function (x) { return x.id === caja.llave; })[0];
+      if (!l) throw fallo("El buzón está cifrado con una llave que no tienes.", "CONTRASENA");
+      return JSON.parse(dec.decode(await descifrar(caja, await claveAES(l.bytes))));
+    };
+    var r = [{ kid: buzon.kid, jwk: await abrir(buzon.privada) }];
+    if (buzon.anteriores) r = r.concat(await abrir(buzon.anteriores));
+    return r;
+  }
+  /** Rehace el buzón con un par nuevo, cifrado con la llave nueva del compartimento. */
+  async function rehacerBuzon(buzon, llavesViejas, llaveNueva) {
+    return crearBuzon(llaveNueva, await privadasBuzon(buzon, llavesViejas));
+  }
+  /** Lo que se necesita para abrir sobres: [{ kid, clave }]. */
+  async function abrirBuzon(buzon, llaves) {
+    var ps = await privadasBuzon(buzon, llaves), r = [];
+    for (var i = 0; i < ps.length; i++) r.push(await importarPrivada(ps[i].jwk, ps[i].kid));
+    return r;
+  }
+  /** Cierra un sobre para la pública de un buzón (lo hace el formulario de la web). */
+  async function cerrarSobre(objeto, publico) {
+    return Object.assign({ v: 1, tipo: "abies-sobre" }, await envolverPara(enc.encode(JSON.stringify(objeto)), publico));
+  }
+  /** Abre un sobre con las privadas del buzón. */
+  async function abrirSobre(sobre, privadas) {
+    if (!sobre || sobre.tipo !== "abies-sobre") throw fallo("Esto no es un sobre de la intranet.", "SOBRE");
+    var p = privadas.filter(function (x) { return x.kid === sobre.kid; })[0];
+    if (!p) throw fallo("Este sobre se cerró para una llave que no tienes.", "CONTRASENA");
+    return JSON.parse(dec.decode(await desenvolverPara(sobre, p)));
+  }
+
   // ── Los datos de un compartimento, cifrados con su llave ─────────────────
   /** { v, tipo, compartimento, llave (id de la versión), iv, ct } */
   async function cifrarTrozo(comp, objeto, llave) {
@@ -347,6 +399,7 @@
     ponerToken: ponerToken, repartirToken: repartirToken, abrirTokens: abrirTokens,
     cifrarDirectorio: cifrarDirectorio, abrirDirectorio: abrirDirectorio,
     cifrarTrozo: cifrarTrozo, descifrarTrozo: descifrarTrozo, cifrarBytes: cifrarBytes, descifrarBytes: descifrarBytes,
+    crearBuzon: crearBuzon, rehacerBuzon: rehacerBuzon, abrirBuzon: abrirBuzon, cerrarSobre: cerrarSobre, abrirSobre: abrirSobre,
     envolverPara: envolverPara, desenvolverPara: desenvolverPara,
   };
 });

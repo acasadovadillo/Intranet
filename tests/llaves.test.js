@@ -95,3 +95,28 @@ test("los adjuntos se cifran con la llave de su compartimento", async () => {
   assert.equal(b.llave, "v1");
   assert.deepEqual([...(await L.descifrarBytes(b, { actual: llave, todas: [llave] }))], [1, 2, 3]);
 });
+
+test("el buzón: un sobre cerrado con la pública solo lo abre quien tiene la llave de socios", async () => {
+  const socios = { id: "s1", bytes: L.aleatorio(32) };
+  const buzon = await L.crearBuzon(socios);
+  assert.ok(!JSON.stringify(buzon).includes('"d"'), "la privada no va en claro");
+  const sobre = await L.cerrarSobre({ nombre: "Ana", dni: "12345678Z" }, { kid: buzon.kid, publica: buzon.publica });
+  assert.ok(!JSON.stringify(sobre).includes("Ana"));
+  const privadas = await L.abrirBuzon(buzon, { actual: socios, todas: [socios] });
+  assert.deepEqual(await L.abrirSobre(sobre, privadas), { nombre: "Ana", dni: "12345678Z" });
+  const otra = { id: "x", bytes: L.aleatorio(32) };
+  await assert.rejects(() => L.abrirBuzon(buzon, { actual: otra, todas: [otra] }), "sin la llave de socios no se abre");
+});
+
+test("al rehacer el buzón, los sobres de antes se siguen abriendo", async () => {
+  const v1 = { id: "s1", bytes: L.aleatorio(32) }, v2 = { id: "s2", bytes: L.aleatorio(32) };
+  const b1 = await L.crearBuzon(v1);
+  const viejo = await L.cerrarSobre({ n: 1 }, b1);
+  const b2 = await L.rehacerBuzon(b1, { actual: v1, todas: [v1] }, v2);
+  assert.notEqual(b2.kid, b1.kid, "par nuevo");
+  const nuevo = await L.cerrarSobre({ n: 2 }, b2);
+  const privadas = await L.abrirBuzon(b2, { actual: v2, todas: [v2, v1] });
+  assert.deepEqual(await L.abrirSobre(viejo, privadas), { n: 1 });
+  assert.deepEqual(await L.abrirSobre(nuevo, privadas), { n: 2 });
+  await assert.rejects(() => L.abrirBuzon(b2, { actual: v1, todas: [v1] }), "con la llave vieja no se abre el buzón nuevo");
+});

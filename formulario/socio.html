@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <!-- Solo se habla con este sitio y con el cartero de ABIES (Google Apps Script). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'self'; form-action 'self'; script-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Hazte socio · ABIES</title>
+  <link rel="stylesheet" href="socio.css">
+</head>
+<body>
+  <main class="caja">
+    <header>
+      <p class="marca">ABIES · Asociación de Biodiversidad e Investigación Española</p>
+      <h1>Hazte socio</h1>
+      <p class="intro">Rellena el formulario y adjunta el justificante de la transferencia de la cuota. Tus datos se cifran en tu propio navegador antes de enviarse: solo los abre la junta de ABIES.</p>
+      <p class="intro" id="cuota" hidden></p>
+    </header>
+
+    <p class="aviso aviso-error" id="no-disponible" role="alert" hidden>Ahora mismo el formulario no está disponible. Inténtalo más tarde o escribe a la asociación.</p>
+
+    <form id="alta" novalidate hidden>
+      <fieldset>
+        <legend>Tus datos</legend>
+        <div class="fila">
+          <label>Nombre *<input name="nombre" autocomplete="given-name" required maxlength="80"></label>
+          <label>Apellidos *<input name="apellidos" autocomplete="family-name" required maxlength="120"></label>
+        </div>
+        <div class="fila">
+          <label>Documento *<select name="tipoDocumento"><option>DNI</option><option>NIE</option><option>Pasaporte</option></select></label>
+          <label>Número *<input name="documento" autocomplete="off" autocapitalize="characters" required maxlength="30"></label>
+          <label>Fecha de nacimiento *<input name="fechaNacimiento" type="date" required></label>
+        </div>
+        <div class="fila">
+          <label>¿De dónde eres? (localidad) *<input name="localidad" autocomplete="address-level2" required maxlength="80"></label>
+        </div>
+        <div class="fila">
+          <label>Correo *<input name="email" type="email" autocomplete="email" required maxlength="120"></label>
+          <label>Teléfono *<input name="telefono" type="tel" autocomplete="tel" required maxlength="30"></label>
+        </div>
+      </fieldset>
+
+      <fieldset id="tutor" hidden>
+        <legend>Eres menor de edad: datos de tu madre, padre o tutor</legend>
+        <div class="fila">
+          <label>Nombre y apellidos *<input name="tutorNombre" maxlength="120"></label>
+          <label>DNI o NIE *<input name="tutorDocumento" maxlength="30" autocapitalize="characters"></label>
+        </div>
+        <div class="fila">
+          <label>Teléfono *<input name="tutorTelefono" type="tel" maxlength="30"></label>
+          <label>Correo<input name="tutorEmail" type="email" maxlength="120"></label>
+          <label>Relación<input name="tutorRelacion" maxlength="40" placeholder="Madre, padre, tutor…"></label>
+        </div>
+        <label class="casilla"><input type="checkbox" name="tutorAutoriza"><span>Soy su madre, padre o tutor legal y autorizo su alta como socio de ABIES. *</span></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Lo que te interesa</legend>
+        <p class="ayuda">Tus grupos de organismos favoritos (puedes marcar varios):</p>
+        <div class="casillas" id="intereses"></div>
+        <label>Si quieres, cuéntanos más sobre lo que te gusta<textarea name="interesesMas" rows="2" maxlength="1000"></textarea></label>
+        <label>¿Qué esperas de la asociación? ¿En qué actividades te gustaría participar? ¿Te gusta la investigación, la divulgación o la gestión?<textarea name="expectativas" rows="3" maxlength="2000"></textarea></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>La cuota</legend>
+        <label>Justificante de la transferencia (PDF o foto, hasta 4 MB) *<input name="justificante" type="file" accept="application/pdf,image/jpeg,image/png" required></label>
+        <p class="ayuda">Hasta que se reciba el pago no se completa el alta.</p>
+        <label class="casilla"><input type="checkbox" name="domiciliar" id="domiciliar"><span>Quiero que las renovaciones de la cuota se cobren en mi cuenta (domiciliación)</span></label>
+        <div id="domiciliacion" hidden>
+          <div class="fila">
+            <label>IBAN *<input name="iban" autocomplete="off" autocapitalize="characters" maxlength="40" placeholder="ES00 0000 0000 0000 0000 0000"></label>
+            <label>Titular de la cuenta *<input name="titularCuenta" maxlength="120"></label>
+          </div>
+          <label class="casilla"><input type="checkbox" name="mandato"><span>Autorizo a ABIES a cargar en esta cuenta las cuotas de socio (orden de domiciliación SEPA). Puedo anularla cuando quiera. *</span></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Protección de datos</legend>
+        <details class="info"><summary>Información sobre tus datos</summary>
+          <p><strong>Responsable:</strong> Asociación de Biodiversidad e Investigación Española (ABIES), NIF G75546523. <strong>Para qué:</strong> gestionar tu alta y tu condición de socio (cuotas, convocatorias y actividades). <strong>Base:</strong> tu solicitud de ser socio. <strong>Quién los ve:</strong> la junta directiva; se guardan cifrados y no se ceden a nadie salvo obligación legal. <strong>Cuánto tiempo:</strong> mientras seas socio y, después, lo que exija la ley. <strong>Tus derechos:</strong> acceder, rectificar, suprimir, oponerte y los demás que te reconoce el RGPD, <span id="derechos">escribiendo a la asociación</span>; y reclamar ante la Agencia Española de Protección de Datos.</p>
+        </details>
+        <label class="casilla"><input type="checkbox" name="proteccionDatos" required><span>He leído la información sobre protección de datos y acepto que ABIES trate mis datos para gestionar mi alta como socio. *</span></label>
+        <label class="casilla"><input type="checkbox" name="comunicaciones"><span>Quiero recibir por correo novedades no esenciales (nuevas actividades y otras noticias de la asociación).</span></label>
+        <label class="casilla"><input type="checkbox" name="imagen"><span>Acepto salir en las fotos y vídeos de las actividades que publique ABIES.</span></label>
+      </fieldset>
+
+      <!-- Trampa para robots: una persona no lo ve ni lo rellena -->
+      <label class="trampa" aria-hidden="true">Web<input name="web" tabindex="-1" autocomplete="off"></label>
+
+      <p class="aviso aviso-error" id="error" role="alert" hidden></p>
+      <button type="submit" class="boton">Enviar solicitud</button>
+      <p class="ayuda">* Obligatorio.</p>
+    </form>
+
+    <section id="gracias" hidden>
+      <h2>¡Gracias!</h2>
+      <p>Hemos recibido tu solicitud. La junta la revisará y, cuando se confirme el pago, te avisaremos de que ya eres socio.</p>
+    </section>
+  </main>
+
+  <script src="../src/js/nucleo/validar.js"></script>
+  <script src="../src/js/datos/llaves.js"></script>
+  <script src="socio.js"></script>
+</body>
+</html>

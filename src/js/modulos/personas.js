@@ -11,7 +11,7 @@
   var WA = raiz.WA, UI = WA.UI, esc = UI.esc, P = WA.Permisos;
   var NOMBRE_REPO = {
     lectura: "Lectura (todos los repositorios, solo leer)", llaves: "datos-llaves", comun: "datos-comun", socios: "datos-socios",
-    tesoreria: "datos-tesoreria", actividades: "datos-actividades", gobierno: "datos-gobierno",
+    tesoreria: "datos-tesoreria", actividades: "datos-actividades", gobierno: "datos-gobierno", buzon: "datos-buzon (formulario de la web)",
   };
 
   var trabajando = false;
