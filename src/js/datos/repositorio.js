@@ -33,8 +33,9 @@
  *
  * opciones (Fase 7a, usuarios):
  *   autor()      → { id, texto: "Alberto · Tesorería" } de quien está trabajando
- *   permitido()  → false si su cargo no puede modificar la sección abierta:
- *                  entonces cualquier escritura falla con el código "PERMISO"
+ *   permitido(donde) → false si su cargo no puede modificar la sección abierta
+ *                  (donde: la colección o el objeto que se escribe): entonces
+ *                  la escritura falla con el código "PERMISO"
  * Cada cambio queda FIRMADO en el registro (creadoPor / modificadoPor) y apuntado
  * en la colección «registro» (quién, cuándo, qué). El registro guarda los
  * últimos MAX_REGISTRO apuntes.
@@ -79,9 +80,9 @@
     var autor = function () { return op.autor ? op.autor() : null; };
 
     /** Antes de cualquier escritura: ¿puede el cargo de quien trabaja tocar esta sección? */
-    function exigirPermiso() {
-      if (op.permitido && !op.permitido()) {
-        var e = new Error("Tu cargo puede ver esta sección, pero no modificarla.");
+    function exigirPermiso(donde) {
+      if (op.permitido && !op.permitido(donde)) {
+        var e = new Error("Con tu papel puedes ver esta sección, pero no modificarla.");
         e.codigo = "PERMISO";
         throw e;
       }
@@ -154,7 +155,7 @@
         if (clave === "meta" || clave === "app" || clave === "esquema" || clave === "borrados" || Esquema.COLECCIONES.indexOf(clave) >= 0) {
           throw new Error("«" + clave + "» no se escribe con escribir().");
         }
-        exigirPermiso();
+        exigirPermiso(clave);
         var t = ahora(), antes = doc[clave] || {}, nuevo = copiar(valor);
         marcarCampos(clave, antes, nuevo, t);
         doc[clave] = nuevo;
@@ -170,7 +171,7 @@
       },
 
       guardar: async function (nombre, registro) {
-        exigirPermiso();
+        exigirPermiso(nombre);
         var t = ahora();
         var r = colocar(coleccion(nombre, true), registro, t);
         apuntar(r._nuevo ? "alta" : "cambio", nombre, r, null, t);
@@ -180,7 +181,7 @@
       },
 
       guardarVarios: async function (nombre, registros) {
-        exigirPermiso();
+        exigirPermiso(nombre);
         var lista = coleccion(nombre, true), t = ahora();
         var guardados = (registros || []).map(function (r) { return colocar(lista, r, t); });
         if (guardados.length === 1) apuntar(guardados[0]._nuevo ? "alta" : "cambio", nombre, guardados[0], null, t);
@@ -191,7 +192,7 @@
       },
 
       borrar: async function (nombre, id) {
-        exigirPermiso();
+        exigirPermiso(nombre);
         var lista = coleccion(nombre, true);
         var i = lista.findIndex(function (x) { return x.id === id; });
         if (i < 0) return false;
@@ -205,12 +206,12 @@
       documento: async function () { return copiar(doc); },
 
       guardarArchivo: async function (ficha, contenido) {
-        exigirPermiso();
+        exigirPermiso("documentos");
         var r = copiar(ficha);
         r.id = r.id || Esquema.nuevoId();
         r.tamano = contenido.length;
         // Primero los bytes: si fallan (sin espacio…), no queda una ficha sin archivo.
-        await bytes.guardar(r.id, contenido);
+        await bytes.guardar(r.id, contenido, r);
         var t = ahora();
         var lista = coleccion("documentos");
         var i = lista.findIndex(function (x) { return x.id === r.id; });
@@ -221,10 +222,10 @@
       },
       leerArchivo: async function (id) { return bytes.leer(id); },
       borrarArchivo: async function (id) {
-        exigirPermiso();
-        await bytes.borrar(id);
+        exigirPermiso("documentos");
         var lista = coleccion("documentos");
         var i = lista.findIndex(function (x) { return x.id === id; });
+        await bytes.borrar(id, i >= 0 ? copiar(lista[i]) : null);
         if (i >= 0) { var t = ahora(); marcarBorrado(id, t); apuntar("baja", "documentos", lista.splice(i, 1)[0], null, t); await cambiado(); }
         return i >= 0;
       },

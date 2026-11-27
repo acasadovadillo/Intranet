@@ -1,7 +1,7 @@
 {
-  "name": "agora",
-  "version": "1.0.0",
-  "description": "Agora: la gestión de la asociación ABIES (socios, cuotas, tesorería, actividades, actas…), dentro de SweetSuite.",
+  "name": "intranet-abies",
+  "version": "0.1.0",
+  "description": "Intranet de ABIES (a partir de Agora): socios, cuotas, tesorería, actividades, actas y avisos, con los datos cifrados por compartimentos en GitHub.",
   "private": true,
   "license": "UNLICENSED",
   "scripts": {

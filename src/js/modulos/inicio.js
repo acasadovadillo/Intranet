@@ -1,7 +1,8 @@
 /*
- * Agora — Módulo «Inicio»: el panel de resumen.
+ * Intranet ABIES — Módulo «Inicio»: el panel de resumen.
  *
- * Arriba, lo que falta por rellenar (solo mientras falte). Después, en bloques:
+ * Arriba, tus avisos sin leer y lo que falta por rellenar (solo lo que puedes
+ * rellenar tú). Después, en bloques, solo los de lo que puedes leer:
  *   · Agenda: plazos que vencen, próximas actividades y subvenciones en marcha.
  *   · Dinero: saldo por cuenta, ingresos y gastos del año, presupuesto y su evolución.
  *   · Socios y cuotas: socios activos, altas y bajas, solicitudes de admisión, cuotas cobradas y deuda.
@@ -27,17 +28,26 @@
     var a = c.asociacion, config = c.config;
     var p = WA.Informes.panel(c, hoy);
     var junta = WA.Informes.juntaEn(c.junta, hoy);
-    var demo = WA.Sesion.modo === "demostración";
+    var ve = WA.Sesion.puedeVer, edita = WA.Sesion.puedeEditar, u = WA.Sesion.usuario;
 
-    // ── Para empezar ──
+    // ── Tus avisos ──
+    var sinLeer = WA.Avisos.noLeidos(await datos.listar("avisos"), u.id);
+    var avisosHtml = sinLeer.length ? '<section class="tarjeta tarjeta-destacada" aria-labelledby="t-avisos"><h2 id="t-avisos">Tienes ' + sinLeer.length +
+      (sinLeer.length === 1 ? " aviso sin leer" : " avisos sin leer") + '</h2><ul class="lista-pasos">' + sinLeer.slice(0, 3).map(function (x) {
+        return "<li>" + (x.enlace ? '<a href="' + esc(x.enlace) + '">' + esc(x.texto) + "</a>" : esc(x.texto)) + (x.de ? ' <span class="detalle">· ' + esc(x.de) + "</span>" : "") + "</li>";
+      }).join("") + '</ul><a class="enlace-flecha" href="#/avisos">Ver todos</a></section>' : "";
+
+    // ── Para empezar (solo lo que puede hacer quien ha entrado) ──
     var pendientes = [];
-    if (!a.nombre) pendientes.push('<a href="#/asociacion">Escribe el nombre y los datos de la asociación</a>');
-    if (!a.nif) pendientes.push('<a href="#/asociacion">Añade el NIF de la asociación</a>');
-    if (!junta.length) pendientes.push('<a href="#/asociacion">Añade la junta directiva</a>');
-    if (!(config.tiposSocio || []).some(function (t) { return t.cuota > 0; })) pendientes.push('<a href="#/cuotas/tipos">Pon el importe de la cuota de socio</a>');
-    if (!c.socios.length) pendientes.push('<a href="#/socios">Da de alta a los socios (o impórtalos desde una hoja de cálculo)</a>');
-    if (!c.documentos.some(function (d) { return d.categoria === "Estatutos"; })) pendientes.push('<a href="#/documentos">Adjunta los estatutos</a>');
-    if (!obligaciones.length) pendientes.push('<a href="#/obligaciones">Elige las obligaciones (fiscales, asociativas, renovaciones) que queréis tener con aviso</a>');
+    if (edita("asociacion")) {
+      if (!a.nombre) pendientes.push('<a href="#/asociacion">Escribe el nombre y los datos de la asociación</a>');
+      if (!a.nif) pendientes.push('<a href="#/asociacion">Añade el NIF de la asociación</a>');
+      if (!junta.length) pendientes.push('<a href="#/asociacion">Añade la junta directiva</a>');
+    }
+    if (edita("cuotas") && !(config.tiposSocio || []).some(function (t) { return t.cuota > 0; })) pendientes.push('<a href="#/cuotas/tipos">Pon el importe de la cuota de socio</a>');
+    if (edita("socios") && !c.socios.length) pendientes.push('<a href="#/socios">Da de alta a los socios (o impórtalos desde una hoja de cálculo)</a>');
+    if (edita("documentos") && !c.documentos.some(function (d) { return d.categoria === "Estatutos"; })) pendientes.push('<a href="#/documentos">Adjunta los estatutos</a>');
+    if (edita("obligaciones") && !obligaciones.length) pendientes.push('<a href="#/obligaciones">Elige las obligaciones (fiscales, asociativas, renovaciones) que queréis tener con aviso</a>');
 
     // ── Agenda ──
     var venc = (await WA.ObligacionesUI.vencimientos(datos, (anio - 1) + "-01-01", F.sumarDias(hoy, 60)))
@@ -59,8 +69,7 @@
 
     var estados = {};
     WA.Obligaciones.ESTADOS_SUBVENCION.forEach(function (e) { estados[e[0]] = e[1]; });
-    var fuera = WA.App.dineroFuera && WA.App.dineroFuera();
-    var subvHtml = !fuera && p.subvencionesEnMarcha.length ? tarjeta("subv", "Subvenciones en marcha", '<ul class="lista-actividades">' + p.subvencionesEnMarcha.slice(0, 5).map(function (s) {
+    var subvHtml = ve("proyectos") && p.subvencionesEnMarcha.length ? tarjeta("subv", "Subvenciones en marcha", '<ul class="lista-actividades">' + p.subvencionesEnMarcha.slice(0, 5).map(function (s) {
       return '<li><a href="#/proyectos/ficha/' + encodeURIComponent(s.id) + '"><strong>' + esc(s.nombre) + '</strong></a><span class="detalle">' + esc(estados[s.estadoSubvencion] || "") +
         (s.importeConcedido ? " · " + euros(s.importeConcedido) : s.importeSolicitado ? " · pedidos " + euros(s.importeSolicitado) : "") + "</span></li>";
     }).join("") + "</ul>", ["#/proyectos", "Ver presupuestos y subvenciones"]) : "";
@@ -110,16 +119,13 @@
     cont.innerHTML =
       "<h1>" + esc(a.nombre || "Tu asociación") + "</h1>" +
       '<p class="intro">' + (a.domicilio && a.domicilio.municipio ? esc(WA.Direccion.formatear(a.domicilio).completa) : "Desde aquí llevarás la gestión de la asociación.") + "</p>" +
-      (pendientes.length ? '<section class="tarjeta tarjeta-destacada" aria-labelledby="t-pend"><h2 id="t-pend">Para empezar</h2><ul class="lista-pasos">' +
+      avisosHtml + (pendientes.length ? '<section class="tarjeta tarjeta-destacada" aria-labelledby="t-pend"><h2 id="t-pend">Para empezar</h2><ul class="lista-pasos">' +
         pendientes.map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ul></section>" : "") +
-      '<h2 class="titulo-bloque">Agenda</h2><div class="rejilla-tarjetas">' + vencHtml + proximasHtml + subvHtml + "</div>" +
-      (fuera ? '<h2 class="titulo-bloque">Dinero</h2><div class="rejilla-tarjetas">' + tarjeta("dinero", "En Solvento",
-          '<p class="detalle">La tesorería, las facturas, el IVA, los presupuestos y las subvenciones se llevan en Solvento (lo ve Tesorería). Las cuotas que se cobran aquí apuntan su ingreso allí.</p>',
-          WA.Suite && WA.Suite.puedeUsar && WA.Suite.puedeUsar("solvento") ? ["#/tesoreria", "Abrir Solvento"] : null) + "</div>"
-        : '<h2 class="titulo-bloque">Dinero</h2><div class="rejilla-tarjetas">' + saldoHtml + anioHtml + presHtml + graficaSaldo + "</div>") +
-      '<h2 class="titulo-bloque">Socios y cuotas</h2><div class="rejilla-tarjetas">' + sociosHtml + admHtml + cuotasHtml + deudaHtml + graficaSocios + "</div>" +
+      '<h2 class="titulo-bloque">Agenda</h2><div class="rejilla-tarjetas">' + (ve("obligaciones") ? vencHtml : "") + (ve("actividades") ? proximasHtml : "") + subvHtml + "</div>" +
+      (ve("tesoreria") ? '<h2 class="titulo-bloque">Dinero</h2><div class="rejilla-tarjetas">' + saldoHtml + anioHtml + presHtml + graficaSaldo + "</div>" : "") +
+      (ve("socios") ? '<h2 class="titulo-bloque">Socios y cuotas</h2><div class="rejilla-tarjetas">' + sociosHtml + admHtml + cuotasHtml + deudaHtml + graficaSocios + "</div>" : "") +
       '<h2 class="titulo-bloque">La asociación</h2><div class="rejilla-tarjetas">' + juntaHtml +
-      tarjeta("informes", "Informes", '<p class="detalle">' + (fuera ? "La memoria anual, lista para imprimir." : "Memoria anual y cuentas del ejercicio, listas para imprimir.") + "</p>", ["#/informes", "Ver informes"]) + "</div>";
+      tarjeta("informes", "Informes", '<p class="detalle">' + (ve("tesoreria") ? "Memoria anual y cuentas del ejercicio, listas para imprimir." : "La memoria anual, lista para imprimir.") + "</p>", ["#/informes", "Ver informes"]) + "</div>";
   }
 
   WA.App.registrar({

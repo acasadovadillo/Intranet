@@ -1,5 +1,7 @@
 # CONTEXT.md — Decisiones y arquitectura
 
+> **Intranet ABIES (27/11/2026):** Agora sale de SweetSuite y pasa a ser la intranet. Lo que vale ahora de la entrada, los datos y los permisos está en el README y en `src/js/datos/{llaves,administracion,compartimentos,sesion,nube}.js`; la organización del código y las decisiones de la lógica de abajo siguen valiendo.
+>
 > Escrito antes de que la app pasara a SweetSuite como **Agora**. Lo de la entrada propia, la doble llave, los usuarios y el archivo único de `dist/` ya no vale: ver el README y `AGORA.md`. La organización del código y las decisiones de la lógica, sí.
 
 ## Qué es

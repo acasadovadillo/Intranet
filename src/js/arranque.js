@@ -1,12 +1,10 @@
 /*
- * Agora — Arranque. Es el ÚLTIMO script: para cuando se ejecuta,
- * todos los módulos ya se han registrado. Se entra con la cuenta de
- * SweetSuite (fuera de SweetSuite, suite-puente.js ya se ha ido a ella).
+ * Intranet ABIES — Arranque. Es el ÚLTIMO script: para cuando se ejecuta,
+ * todos los módulos ya se han registrado. Con la sesión cerrada, la entrada.
  */
 (function (raiz) {
   "use strict";
   var WA = raiz.WA;
-  if (!WA.Suite) return;
   WA.App.iniciar();
-  WA.App.entrarEnSuite();
+  WA.Entrada.pintar();
 })(typeof self !== "undefined" ? self : this);

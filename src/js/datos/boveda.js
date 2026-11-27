@@ -18,11 +18,11 @@
 (function (raiz) {
   "use strict";
 
-  var BD = "sweetsuite_agora";
+  var BD = "abies_intranet";
   var ALMACEN = "boveda";
   var ARCHIVOS = "archivos";   // adjuntos cifrados: { id → { iv, ct } } (versión 2 de la base de datos)
   var CLAVE = "datos";
-  var CLAVE_LS = "sweetsuite_agora_boveda";
+  var CLAVE_LS = "abies_intranet_boveda";
 
   var abierta = null; // promesa de la base de datos (o null si no hay IndexedDB)
 
@@ -143,7 +143,7 @@
    */
   function usar(cuenta) {
     CLAVE = "datos:" + cuenta;
-    CLAVE_LS = "sweetsuite_agora_boveda:" + cuenta;
+    CLAVE_LS = "abies_intranet_boveda:" + cuenta;
   }
 
   /** Espacio usado y disponible según el navegador (orientativo), en bytes. */

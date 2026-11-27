@@ -1,52 +1,47 @@
 /*
- * Agora — Leer y escribir en GitHub (el repositorio privado Agora-Data).
+ * Intranet ABIES — Leer y escribir en GitHub (los repositorios privados de datos).
  *
- * Como en Ironrack: la API de contenidos, con el token de quien representa a
- * la cuenta (fine-grained, Contents: Read and write, solo sobre Agora-Data).
- * GitHub solo ve texto cifrado. Lo que hay en el repositorio:
+ * La API de contenidos, con el token que toque: el de lectura (todos) para
+ * leer, y el de cada compartimento para escribir en él. GitHub solo ve texto
+ * cifrado (y los llaveros, que tampoco sirven sin la contraseña).
  *
- *   <cuenta>-agora.enc     el documento (socios, cuotas, tesorería…)
- *   adjuntos/<id>.enc      cada adjunto, cifrado aparte
- *   <cuenta>.llavero.json  el llavero de la cuenta (lo lleva SweetSuite)
- *
- * Dónde está cada cosa lo dice SweetSuite (entorno.js): en desarrollo, todo va
- * a su servidor local, que hace de GitHub con datos de prueba.
+ * Cada función recibe el id del repositorio («llaves», «comun», «socios»…);
+ * dónde está cada uno lo dice WA.Entorno.
  */
 (function (raiz) {
   "use strict";
   var WA = raiz.WA;
-  var E = WA.Suite ? WA.Suite.entorno : null;
+  var E = function () { return WA.Entorno; };
 
-  var REPO = E && E.repos.agora ? E.repos.agora : { owner: "-", repo: "Agora-Data", branch: "main" };
-  var API = E ? E.api : "";
-
-  var fallo = function (msg, code) { var e = new Error(msg); e.code = code; return e; };
+  var fallo = function (msg, code) { var e = new Error(msg); e.code = code; e.codigo = code; return e; };
   var cabeceras = function (token, accept) {
     return { Accept: accept || "application/vnd.github+json", Authorization: "Bearer " + token, "X-GitHub-Api-Version": "2022-11-28" };
   };
-  var url = function (r) { return API + "/repos/" + REPO.owner + "/" + REPO.repo + "/contents/" + r; };
+  var base = function (id) { var r = E().repo(id); return E().api + "/repos/" + r.owner + "/" + r.repo; };
+  var url = function (id, ruta) { return base(id) + "/contents/" + ruta.split("/").map(encodeURIComponent).join("/"); };
+  var nombre = function (id) { return E().repo(id).repo; };
   // UTF-8 ⇄ base64 (lo cifrado es ASCII, pero el mensaje del commit no tiene por qué)
   var b64enc = function (s) { return btoa(unescape(encodeURIComponent(s))); };
   var b64dec = function (b) { return decodeURIComponent(escape(atob(String(b).replace(/\s/g, "")))); };
 
   /**
    * ¿Llega este token al repositorio? En uno privado, GitHub responde 404 tanto
-   * si el archivo no existe como si el token no tiene acceso: antes de dar algo
-   * por nuevo hay que preguntar aquí.
+   * si no existe como si el token no tiene acceso. Devuelve { push } (si puede escribir).
    */
-  async function acceso(token) {
-    var r = await fetch(API + "/repos/" + REPO.owner + "/" + REPO.repo, { headers: cabeceras(token), cache: "no-store" });
-    if (r.status === 401) throw fallo("El token de GitHub no vale o ha caducado", "AUTH");
-    if (r.status === 403 || r.status === 404) throw fallo("El token no da acceso a " + REPO.repo, "AUTH");
+  async function acceso(token, id) {
+    var r = await fetch(base(id), { headers: cabeceras(token), cache: "no-store" });
+    if (r.status === 401) throw fallo("El token de GitHub no vale o ha caducado.", "AUTH");
+    if (r.status === 403 || r.status === 404) throw fallo("El token no da acceso a " + nombre(id) + ".", "AUTH");
     if (!r.ok) throw new Error("GitHub respondió " + r.status);
-    return true;
+    var j = await r.json().catch(function () { return {}; });
+    return { push: !!(j.permissions && j.permissions.push) };
   }
 
   /** { sha, texto } o null si el archivo no existe. */
-  async function leer(token, r) {
-    var u = url(r) + "?ref=" + REPO.branch + "&_=" + Date.now();
+  async function leer(token, id, ruta) {
+    var u = url(id, ruta) + "?ref=" + E().repo(id).branch + "&_=" + Date.now();
     var res = await fetch(u, { headers: cabeceras(token), cache: "no-store" });
-    if (res.status === 401 || res.status === 403) throw fallo("El token de GitHub no tiene permiso", "AUTH");
+    if (res.status === 401 || res.status === 403) throw fallo("El token de GitHub no puede leer " + nombre(id) + ".", "AUTH");
     if (res.status === 404) return null;
     if (!res.ok) throw new Error("GitHub GET " + res.status);
     var j = await res.json();
@@ -58,39 +53,50 @@
   }
 
   /** Escribe (sha = el que había, o null si es nuevo). Devuelve el sha nuevo. */
-  async function escribir(token, r, texto, sha, mensaje) {
-    var cuerpo = { message: mensaje || "Agora: actualizar datos cifrados", content: b64enc(texto), branch: REPO.branch };
+  async function escribir(token, id, ruta, texto, sha, mensaje) {
+    var cuerpo = { message: mensaje || "Intranet ABIES: datos cifrados", content: b64enc(texto), branch: E().repo(id).branch };
     if (sha) cuerpo.sha = sha;
-    var res = await fetch(url(r), {
+    var res = await fetch(url(id, ruta), {
       method: "PUT",
       headers: Object.assign({ "Content-Type": "application/json" }, cabeceras(token)),
       body: JSON.stringify(cuerpo),
     });
-    if (res.status === 409 || res.status === 422) throw fallo("El archivo cambió en GitHub", "CONFLICT");
-    if (res.status === 401 || res.status === 403 || res.status === 404) throw fallo("El token no puede escribir en " + REPO.repo, "AUTH");
+    if (res.status === 409 || res.status === 422) throw fallo("El archivo cambió en GitHub.", "CONFLICT");
+    if (res.status === 401 || res.status === 403 || res.status === 404) throw fallo("El token no puede escribir en " + nombre(id) + ".", "AUTH");
     if (!res.ok) throw new Error("GitHub PUT " + res.status);
     return (await res.json()).content.sha;
   }
 
+  /** Escribe sin saber el sha (lo pide antes): para archivos que solo cambia uno. */
+  async function sustituir(token, tokenLectura, id, ruta, texto, mensaje) {
+    for (var i = 0; ; i++) {
+      var ya = await leer(tokenLectura || token, id, ruta);
+      try { return await escribir(token, id, ruta, texto, ya && ya.sha, mensaje); }
+      catch (e) { if (e.code !== "CONFLICT" || i >= 2) throw e; }
+    }
+  }
+
   /** Borra un archivo (si ya no estaba, no pasa nada). */
-  async function borrar(token, r, mensaje) {
-    var actual = await leer(token, r);
+  async function borrar(token, id, ruta, mensaje, tokenLectura) {
+    var actual = await leer(tokenLectura || token, id, ruta);
     if (!actual) return;
-    var res = await fetch(url(r), {
+    var res = await fetch(url(id, ruta), {
       method: "DELETE",
       headers: Object.assign({ "Content-Type": "application/json" }, cabeceras(token)),
-      body: JSON.stringify({ message: mensaje || "Agora: quitar un archivo", sha: actual.sha, branch: REPO.branch }),
+      body: JSON.stringify({ message: mensaje || "Intranet ABIES: quitar un archivo", sha: actual.sha, branch: E().repo(id).branch }),
     });
     if (res.status === 404) return;
-    if (res.status === 409 || res.status === 422) throw fallo("El archivo cambió en GitHub", "CONFLICT");
-    if (res.status === 401 || res.status === 403) throw fallo("El token no puede escribir en " + REPO.repo, "AUTH");
+    if (res.status === 409 || res.status === 422) throw fallo("El archivo cambió en GitHub.", "CONFLICT");
+    if (res.status === 401 || res.status === 403) throw fallo("El token no puede escribir en " + nombre(id) + ".", "AUTH");
     if (!res.ok) throw new Error("GitHub DELETE " + res.status);
   }
 
   WA.GitHub = {
-    REPO: REPO, DEV: !E || !E.prod,
-    documento: function (cuenta) { return cuenta + "-agora.enc"; },
+    get DEV() { return !E().prod; },
+    nombre: nombre,
+    DATOS: "datos.enc", ACCESOS: "accesos.json",
+    llavero: function (usuario) { return "personas/" + usuario + ".json"; },
     adjunto: function (id) { return "adjuntos/" + id + ".enc"; },
-    acceso: acceso, leer: leer, escribir: escribir, borrar: borrar,
+    acceso: acceso, leer: leer, escribir: escribir, sustituir: sustituir, borrar: borrar,
   };
 })(typeof self !== "undefined" ? self : this);

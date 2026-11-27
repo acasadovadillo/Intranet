@@ -1,113 +1,135 @@
 /*
- * Agora — Sesión: entrar, guardar y salir (con usuarios desde la Fase 7a).
+ * Intranet ABIES — Sesión: entrar, guardar, administrar y salir.
  *
- * Une las piezas: Cuentas (usuarios y doble llave), Cripto (cifrar), Bóveda
- * (guardar en el navegador), Esquema (migrar) y Repositorio (la puerta que usan
- * los módulos).
+ * Une las piezas: Llaves (el llavero y las llaves de cada compartimento),
+ * Administracion (altas, bajas, papeles), Compartimentos (partir los datos),
+ * Bóveda (lo guardado en este dispositivo), Nube (GitHub) y Repositorio (la
+ * puerta que usan los módulos, la de siempre de Agora).
  *
  * Estados:
- *   · cerrada       no hay datos en memoria; se ve la pantalla de acceso
- *   · abierta       un usuario ha entrado; cada cambio se cifra y se guarda
- *   · demostración  datos y usuarios inventados en memoria; NADA se guarda
+ *   · cerrada       no hay datos en memoria; se ve la entrada
+ *   · abierta       alguien ha entrado; cada cambio se cifra, se guarda aquí y se sube
+ *   · demostración  datos y personas inventados en memoria; NADA se guarda
  *
- * Mientras la sesión está abierta, los datos descifrados y las claves viven SOLO
- * en memoria. Al bloquear o cerrar, se sueltan.
+ * Cómo se entra:
+ *   · la primera vez en un dispositivo, con el ENLACE DE ALTA que da la
+ *     Administración (y el PIN, que se dice aparte): se pone la contraseña;
+ *   · en otro dispositivo, con el enlace de «Abrir en otro dispositivo» y la contraseña;
+ *   · después, con el usuario y la contraseña (el llavero queda aquí, cifrado).
  *
- * En el navegador se guarda la BÓVEDA (ver datos/cuentas.js): la cabecera con los
- * usuarios, cifrada con la contraseña del archivo, y los datos, cifrados con la
- * clave de datos. Los adjuntos van aparte, cifrados con la misma clave de datos.
+ * En este dispositivo se guarda, por persona: su llavero (no se abre sin la
+ * contraseña), el token de lectura cifrado con su clave, una copia de
+ * accesos.json y los datos que puede leer, cifrados (IndexedDB). Las llaves
+ * y los tokens abiertos viven SOLO en memoria; al bloquear, se sueltan.
  */
 (function (raiz) {
   "use strict";
   var WA = raiz.WA;
-  var Cu = function () { return WA.Cuentas; };
+  var L = function () { return WA.Llaves; };
+  var A = function () { return WA.Administracion; };
+  var G = function () { return WA.GitHub; };
+  var P = function () { return WA.Permisos; };
 
-  // cuentas = { cabecera, llaveArchivo, llaveDatos, usuarioId, doc } (el «estado» de Cuentas)
-  var estado = { modo: "cerrada", doc: null, cuentas: null, repo: null };
+  var estado = { modo: "cerrada", doc: null, repo: null, yo: null, abierto: null, persona: null, permisos: null, shaAccesos: null };
   var oyentes = [];
   var cola = Promise.resolve();   // los guardados van en fila: nunca dos a la vez
-  var pendientes = 0;             // guardados en curso (para avisar si cierras la pestaña)
-  var ultimo = null;              // nombre y cargo de la última sesión, para volver a entrar tras bloquear
+  var pendientes = 0;
 
+  var fallo = function (msg, codigo) { var e = new Error(msg); e.codigo = codigo; e.code = codigo; return e; };
   function avisar() { oyentes.forEach(function (f) { try { f(estado.modo); } catch (e) { console.error(e); } }); }
 
-  /**
-   * Cifra y guarda la bóveda. Se encadena para que los guardados no se pisen.
-   * Dentro de SweetSuite, cada cambio queda además pendiente de subir a GitHub
-   * (datos/nube.js); soloLocal es para lo que no es un cambio (entrar, traer lo
-   * de GitHub).
-   */
+  // ── Lo de este dispositivo ──────────────────────────────────────────────
+  var ls = {
+    get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* lleno o bloqueado */ } },
+    del: function (k) { try { localStorage.removeItem(k); } catch (e) { /* nada */ } },
+  };
+  var K = function (n) { return WA.Entorno.prefijo + n; };
+  function perfiles() { try { var l = JSON.parse(ls.get(K("perfiles"))); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+  function leerPerfil(u) { try { return JSON.parse(ls.get(K("perfil:" + u))); } catch (e) { return null; } }
+  function guardarPerfil(u, p) {
+    ls.set(K("perfil:" + u), JSON.stringify(p));
+    var l = perfiles().filter(function (x) { return x !== u; });
+    l.unshift(u);
+    ls.set(K("perfiles"), JSON.stringify(l));
+  }
+  function olvidarPerfil(u) {
+    ls.del(K("perfil:" + u));
+    ls.set(K("perfiles"), JSON.stringify(perfiles().filter(function (x) { return x !== u; })));
+  }
+
+  // ── Guardar ─────────────────────────────────────────────────────────────
   function persistir(soloLocal) {
     if (estado.modo !== "abierta") return Promise.resolve();
-    var c = estado.cuentas;
+    var yo = estado.yo;
     pendientes++;
     cola = cola.then(function () {
-      c.doc = estado.doc;
-      // Dentro de SweetSuite: un solo bloque, cifrado con el secreto de la cuenta
-      return (c.suite ? WA.Cripto.cifrar(estado.doc, c.llaveDatos) : Cu().sellar(c)).then(WA.Boveda.escribir);
+      return WA.Cripto.cifrarConClave(estado.doc, { clave: yo.clave }).then(WA.Boveda.escribir);
     }).then(function () {
-      if (c.suite && soloLocal !== true && WA.Nube) WA.Nube.cambio();
-      // Si cambió un cobro, su ingreso en Solvento (TESORERIA.md, fase 4)
-      if (c.suite && soloLocal !== true && WA.Cobros) WA.Cobros.cambio();
+      if (soloLocal !== true) WA.Nube.cambio();
     }).catch(function (e) {
       console.error(e);
-      WA.UI && WA.UI.aviso("No se ha podido guardar en el navegador. Descarga una copia de seguridad ahora.", "error");
+      WA.UI && WA.UI.aviso("No se ha podido guardar en este dispositivo: " + (e.message || e), "error");
     }).then(function () { pendientes--; avisar(); });
     return cola;
   }
 
-  /**
-   * Los bytes de los adjuntos: cifrados con la clave de datos en la bóveda del
-   * navegador. Dentro de SweetSuite, también en GitHub: los nuevos se apuntan
-   * para subirlos y los de otros se bajan la primera vez que se abren.
-   */
+  /** Los bytes de los adjuntos: cifrados aquí con la clave de la persona, y en GitHub con la de su compartimento. */
   function archivosCifrados() {
-    var nube = function () { return estado.cuentas && estado.cuentas.suite && WA.Nube ? WA.Nube : null; };
     return {
       guardar: async function (id, bytes) {
-        await WA.Boveda.escribirArchivo(id, await WA.Cripto.cifrarBytes(bytes, estado.cuentas.llaveDatos));
-        if (nube()) nube().adjuntoNuevo(id);
+        await WA.Boveda.escribirArchivo(id, await WA.Cripto.cifrarBytes(bytes, { clave: estado.yo.clave }));
+        WA.Nube.adjuntoNuevo(id);
       },
       leer: async function (id) {
         var r = await WA.Boveda.leerArchivo(id);
-        if (r) return WA.Cripto.descifrarBytes(r, estado.cuentas.llaveDatos);
-        return nube() ? nube().descargarAdjunto(id) : null;
+        if (r) return WA.Cripto.descifrarBytes(r, { clave: estado.yo.clave });
+        return WA.Nube.descargarAdjunto(id);
       },
-      borrar: async function (id) {
+      borrar: async function (id, ficha) {
         await WA.Boveda.borrarArchivo(id);
-        if (nube()) nube().adjuntoBorrado(id);
+        WA.Nube.adjuntoBorrado(id, ficha);
       },
     };
   }
 
-  function usuarioActual() {
-    var c = estado.cuentas;
-    if (!c) return null;
-    return c.cabecera.usuarios.filter(function (u) { return u.id === c.usuarioId; })[0] || null;
+  // ── Quién ha entrado y qué puede ────────────────────────────────────────
+  function usuarioPublico() {
+    var p = estado.persona, d = estado.permisos;
+    if (!p) return null;
+    return { id: p.usuario, usuario: p.usuario, nombre: p.nombre, email: p.email, papeles: p.papeles, admin: !!p.admin,
+      cargo: P().textoPapeles(p), rol: p.admin ? "admin" : "cargo", permisos: d.edita, lee: d.lee, escribe: d.escribe };
   }
-  function puedeEditar(modulo) { return WA.Permisos.puedeEditar(usuarioActual(), modulo); }
+  function puedeEditar(modulo) { return P().puedeEditar(usuarioPublico(), modulo); }
+  function puedeVer(modulo) {
+    if (!estado.persona) return false;
+    if (modulo === "personas") return !!estado.persona.admin;
+    var comp = WA.Compartimentos.DE_MODULO[modulo];
+    return !comp || (estado.permisos.lee.indexOf(comp) >= 0 && !!estado.abierto.llaves[comp]);
+  }
   function moduloAbierto() { return WA.App && WA.App.moduloActual ? WA.App.moduloActual() : ""; }
+  /** ¿Se puede escribir esto aquí? Los avisos, siempre; lo demás, según la sección y el compartimento. */
+  function permitido(donde) {
+    if (donde === "avisos") return true;
+    var comp = WA.Compartimentos.DE_COLECCION[donde] || WA.Compartimentos.OBJETOS[donde];
+    if (comp && estado.permisos.escribe.indexOf(comp) < 0) return false;
+    return puedeEditar(moduloAbierto());
+  }
+  var firma = function () { var u = usuarioPublico(); return u ? u.nombre + " · " + u.cargo : ""; };
 
-  function abrirCon(doc, cuentas, modo, archivos) {
+  function abrirCon(doc, modo, archivos) {
     estado.doc = doc;
-    estado.cuentas = cuentas;
     estado.modo = modo;
-    var u = usuarioActual();
-    if (modo === "abierta") ultimo = u ? { nombre: u.nombre, cargo: u.cargo } : null; // la demostración no cuenta
     estado.repo = WA.Repositorio.crearRepositorio(doc, modo === "abierta" ? persistir : null, null,
       archivos || (modo === "abierta" ? archivosCifrados() : WA.Repositorio.archivosEnMemoria()),
       {
-        autor: function () { var x = usuarioActual(); return x ? { id: x.id, texto: Cu().firma(x) } : null; },
-        permitido: function () { return puedeEditar(moduloAbierto()); },
+        autor: function () { var x = usuarioPublico(); return x ? { id: x.id, texto: firma() } : null; },
+        permitido: permitido,
       });
     avisar();
   }
 
-  /**
-   * Lo de GitHub, ya mezclado, pasa a ser el documento abierto. Se cambia en el
-   * sitio (el repositorio y los módulos tienen el mismo objeto), se guarda aquí
-   * y se vuelve a pintar, salvo con un formulario abierto, que no se pierde.
-   */
+  /** Lo de GitHub, ya mezclado, pasa a ser el documento abierto (en el sitio: los módulos tienen el mismo objeto). */
   async function reemplazar(abierto, otro) {
     if (estado.doc !== abierto || estado.modo !== "abierta") return;
     Object.keys(abierto).forEach(function (k) { delete abierto[k]; });
@@ -116,329 +138,392 @@
     if (WA.App && !document.querySelector("dialog[open]")) await WA.App.repintar();
   }
 
-  var idsDocumentos = function (doc) { return (doc.documentos || []).map(function (d) { return d.id; }); };
+  /** Lo que la Nube necesita saber de quien ha entrado. */
+  function paraNube() {
+    return { usuario: estado.persona.usuario, nombre: estado.persona.nombre, lee: estado.permisos.lee, escribe: estado.permisos.escribe,
+      llaves: estado.abierto.llaves, tokens: estado.abierto.tokens };
+  }
 
-  /** Vuelve a cifrar todos los adjuntos de una llave a otra (primero todos en memoria). */
-  async function recifrarArchivos(doc, vieja, nueva) {
-    var listos = [];
-    for (var i = 0, ids = idsDocumentos(doc); i < ids.length; i++) {
-      var r = await WA.Boveda.leerArchivo(ids[i]);
-      if (r) listos.push([ids[i], await WA.Cripto.cifrarBytes(await WA.Cripto.descifrarBytes(r, vieja), nueva)]);
+  /** Abre los accesos con la privada de quien entra: llaves, tokens, directorio y sus papeles. */
+  async function abrirAccesos(accesos) {
+    var u = estado.yo.usuario;
+    var a = accesos.personas && accesos.personas[u];
+    if (!a || a.activo === false) throw fallo("La Administración te ha dado de baja de la intranet.", "BAJA");
+    if (a.kid !== estado.yo.privada.kid) throw fallo("Tu acceso ha cambiado: entra con el enlace nuevo que te dé la Administración.", "REINICIADO");
+    var abierto = await A().abrir(accesos, u, estado.yo.privada);
+    var persona = A().persona({ accesos: accesos, directorio: abierto.directorio }, u);
+    return { abierto: abierto, persona: persona, permisos: P().de(persona) };
+  }
+
+  /** La Administración ha cambiado accesos.json: se recogen las llaves nuevas sin salir. */
+  async function alAccesos(accesos, sha) {
+    if (estado.modo !== "abierta") return;
+    var r;
+    try { r = await abrirAccesos(accesos); } catch (e) {
+      if (e.codigo === "BAJA" || e.codigo === "REINICIADO") {
+        WA.UI && WA.UI.aviso(e.message, "error");
+        await Sesion.bloquear();
+        return;
+      }
+      throw e;
     }
-    for (var k = 0; k < listos.length; k++) await WA.Boveda.escribirArchivo(listos[k][0], listos[k][1]);
+    var perdio = estado.permisos.lee.filter(function (c) { return r.permisos.lee.indexOf(c) < 0 || !r.abierto.llaves[c]; });
+    estado.abierto = r.abierto;
+    estado.persona = r.persona;
+    estado.permisos = r.permisos;
+    estado.shaAccesos = sha;
+    var perfil = leerPerfil(estado.yo.usuario);
+    if (perfil) { perfil.accesos = accesos; perfil.shaAccesos = sha; guardarPerfil(estado.yo.usuario, perfil); }
+    WA.Nube.actualizar(paraNube());
+    // Lo que ya no puede leer, fuera de este dispositivo
+    if (perdio.length) {
+      var trozos = WA.Compartimentos.partir(estado.doc), quedan = {};
+      r.permisos.lee.forEach(function (c) { if (r.abierto.llaves[c]) quedan[c] = trozos[c]; });
+      await reemplazar(estado.doc, WA.Compartimentos.juntar(quedan));
+    }
+    avisar();
+    if (WA.App) { WA.App.pintarMenu(); if (!document.querySelector("dialog[open]")) WA.App.repintar(); }
   }
 
   /**
-   * Escribe en el navegador una bóveda nueva a partir de un documento y sus
-   * adjuntos (en claro) y entra como administración. Sirve para crear, para
-   * convertir los datos antiguos y para recuperar copias antiguas o sin cifrar.
+   * Entrar con el llavero ya abierto (yo) y unos accesos. Abre lo de este
+   * dispositivo (o empieza vacío), y la Nube trae lo de GitHub.
    */
-  async function bovedaNueva(doc, adjuntos, o) {
-    var c = await Cu().crear({ contrasenaArchivo: o.contrasenaArchivo, contrasenaAdmin: o.contrasenaAdmin, doc: doc });
-    var listos = [];
-    for (var i = 0; i < adjuntos.length; i++) listos.push([adjuntos[i][0], await WA.Cripto.cifrarBytes(adjuntos[i][1], c.llaveDatos)]);
-    await WA.Boveda.borrarArchivos();
-    for (var k = 0; k < listos.length; k++) await WA.Boveda.escribirArchivo(listos[k][0], listos[k][1]);
-    abrirCon(doc, c, "abierta");
-    await persistir();
+  async function entrarCon(yo, accesos, shaAccesos, tokenLectura) {
+    estado.yo = yo;
+    var r = await abrirAccesos(accesos);
+    if (!r.abierto.tokens.lectura && tokenLectura) r.abierto.tokens.lectura = tokenLectura;
+    estado.abierto = r.abierto;
+    estado.persona = r.persona;
+    estado.permisos = r.permisos;
+    estado.shaAccesos = shaAccesos;
+    WA.Boveda.usar("abies:" + yo.usuario);
+    var bloque = await WA.Boveda.leer(), doc = null;
+    if (bloque && bloque.v === 2) {
+      try { doc = await WA.Cripto.descifrarConClave(bloque, { clave: yo.clave }); } catch (e) { doc = null; }
+    }
+    var nuevo = !doc;
+    doc = WA.Esquema.migrar(doc || WA.Esquema.documentoVacio());
+    var lectura = r.abierto.tokens.lectura || tokenLectura;
+    guardarPerfil(yo.usuario, {
+      usuario: yo.usuario, nombre: r.persona.nombre, llavero: yo.llavero,
+      lectura: lectura ? await L().cifrarDato(yo.clave, lectura) : null,
+      accesos: accesos, shaAccesos: shaAccesos,
+    });
+    abrirCon(doc, "abierta");
+    await persistir(true);
     WA.Boveda.pedirPersistencia();
-    return { archivos: listos.length, faltan: idsDocumentos(doc).length - listos.length };
+    var abierto = estado.doc;
+    await WA.Nube.entrar(paraNube(), {
+      doc: function () { return estado.doc; },
+      clave: yo.clave,
+      reemplazar: function (otro) { return reemplazar(abierto, otro); },
+      alAccesos: alAccesos,
+    }, { nuevo: nuevo, shaAccesos: shaAccesos });
   }
 
-  function exigirAbierta() { if (estado.modo !== "abierta") throw new Error("No hay una sesión abierta."); }
-  var demo = function () { return estado.modo === "demostración"; };
-
-  // ── Demostración: usuarios de ejemplo, sin claves ──────────────────────
-  function cabeceraDemo() {
-    var t = "2026-01-10T10:00:00.000Z";
-    var u = function (id, nombre, cargo, rol) {
-      return { id: id, nombre: nombre, cargo: cargo, rol: rol || "cargo", permisos: WA.Permisos.porDefecto(cargo, rol),
-        activo: true, debeCambiar: false, creado: t, modificado: t, ultimoAcceso: "" };
-    };
-    return { generacion: 1, usuarios: [
-      u("demo-admin", WA.Permisos.NOMBRE_ADMIN, WA.Permisos.CARGO_ADMIN, "admin"),
-      u("demo-pres", "Lucía Ficticia", "Presidencia"), u("demo-sec", "Carmen Demo", "Secretaría"),
-      u("demo-tes", "Javier Supuesto", "Tesorería"), u("demo-voc", "Nora Imaginaria", "Vocalía"),
-    ] };
+  async function yoDe(usuario, llavero, abierto) {
+    return { usuario: usuario, llavero: llavero, maestra: abierto.maestra, privada: abierto.privada, clave: await L().claveLocal(abierto.maestra) };
   }
+  async function leerAccesos(token) {
+    var res = await G().leer(token, "llaves", G().ACCESOS);
+    if (!res) return null;
+    var a = JSON.parse(res.texto);
+    if (!L().esAccesos(a)) throw fallo("accesos.json no es de la intranet.", "ACCESOS");
+    return { accesos: a, sha: res.sha };
+  }
+  var b64url = function (obj) { return btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+  var deB64url = function (s) {
+    s = String(s).replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    return JSON.parse(decodeURIComponent(escape(atob(s))));
+  };
+  var base = function () { return location.origin + location.pathname; };
+
+  // ── La Administración ───────────────────────────────────────────────────
+  /**
+   * Hace una operación sobre accesos.json: lo trae de GitHub (lo último), lo
+   * abre, aplica op y lo sube. Si otro lo cambió entre medias, vuelve a empezar.
+   * op(estadoAdmin) → estado nuevo, o { estado, llavero, usuario } si hay que
+   * subir también el llavero de alguien.
+   */
+  async function operar(op, mensaje) {
+    exigirAdmin();
+    var t = estado.abierto.tokens;
+    if (!t.llaves) throw fallo("Falta el token de «llaves»: ponlo en Administración › Tokens.", "TOKEN");
+    if (!t.comun) throw fallo("Falta el token de «comun»: ponlo en Administración › Tokens.", "TOKEN");
+    for (var i = 0; ; i++) {
+      var actual = await leerAccesos(t.lectura);
+      if (!actual) throw fallo("No se encuentra accesos.json en GitHub.", "ACCESOS");
+      var adm = await A().abrir(actual.accesos, estado.yo.usuario, estado.yo.privada);
+      var r = await op(adm), nuevo = r.estado || r;
+      // El llavero primero: si falla, accesos.json no apunta a un par que no existe
+      if (r.llavero) await G().sustituir(t.comun, t.lectura, "comun", G().llavero(r.usuario), JSON.stringify(r.llavero, null, 1), mensaje + " (llavero)");
+      try {
+        var sha = await G().escribir(t.llaves, "llaves", G().ACCESOS, JSON.stringify(nuevo.accesos, null, 1), actual.sha, mensaje);
+        await alAccesos(nuevo.accesos, sha);
+        WA.Nube.sincronizar({ forzar: true });
+        return r;
+      } catch (e) {
+        if (e.code !== "CONFLICT" || i >= 2) throw e;
+      }
+    }
+  }
+  function exigirAbierta() { if (estado.modo !== "abierta") throw fallo("No hay una sesión abierta.", "SESION"); }
+  function exigirAdmin() { exigirAbierta(); if (!estado.persona.admin) throw fallo("Esto lo hace la Administración.", "PERMISO"); }
+  function estadoAdmin() { return { accesos: estado.abierto.accesos, llaves: estado.abierto.llaves, tokens: estado.abierto.tokens, directorio: estado.abierto.directorio }; }
+  function enlaceAlta(usuario, codigo) { return base() + "#alta=" + b64url({ u: usuario, c: codigo, t: estado.abierto.tokens.lectura }); }
+
+  var Admin = {
+    personas: function () { return A().personas(estadoAdmin()); },
+    departamentos: function () { return (estado.abierto.directorio.departamentos || P().DEPARTAMENTOS).slice(); },
+    tokens: function () { return A().revisarTokens(estadoAdmin()); },
+    alta: async function (o) {
+      var r = await operar(function (adm) { return A().alta(adm, o); }, "Alta de " + (o.nombre || o.usuario));
+      return { usuario: r.usuario, enlace: enlaceAlta(r.usuario, r.codigo), pin: r.pin, dias: A().DIAS_ENLACE };
+    },
+    cambiar: function (usuario, o) { return operar(function (adm) { return A().cambiar(adm, usuario, o); }, "Cambios de " + usuario); },
+    baja: function (usuario) { return operar(function (adm) { return A().baja(adm, usuario); }, "Baja de " + usuario); },
+    reiniciar: async function (usuario) {
+      var r = await operar(function (adm) { return A().reiniciar(adm, usuario); }, "Enlace nuevo para " + usuario);
+      return { usuario: usuario, enlace: enlaceAlta(usuario, r.codigo), pin: r.pin, dias: A().DIAS_ENLACE };
+    },
+    cambiarToken: function (repo, token) { return operar(function (adm) { return A().cambiarToken(adm, repo, token); }, "Token de " + repo); },
+    ponerDepartamentos: function (lista) { return operar(function (adm) { return A().ponerDepartamentos(adm, lista); }, "Departamentos"); },
+    nuevaRecuperacion: async function () {
+      var codigo = null;
+      await operar(async function (adm) { var r = await A().nuevaRecuperacion(adm); codigo = r.recuperacion; return r.estado; }, "Clave de recuperación nueva");
+      return codigo;
+    },
+    /** Quien estaba pendiente y ya entró (su llavero ya no es provisional): deja de estarlo. */
+    revisarPendientes: async function () {
+      var t = estado.abierto.tokens, ya = [];
+      var pend = Admin.personas().filter(function (p) { return p.activo && p.pendiente; });
+      for (var i = 0; i < pend.length; i++) {
+        var res = await G().leer(t.lectura, "comun", G().llavero(pend[i].usuario)).catch(function () { return null; });
+        if (res && !JSON.parse(res.texto).provisional) ya.push(pend[i].usuario);
+      }
+      if (!ya.length || !t.llaves) return 0;
+      await operar(function (adm) { return ya.reduce(function (e, u) { return A().activada(e, u); }, adm); }, "Ya han entrado: " + ya.join(", "));
+      return ya.length;
+    },
+  };
+
+  // ── Demostración ────────────────────────────────────────────────────────
+  var DEMO = [
+    { usuario: "lucia", nombre: "Lucía Ficticia", papeles: [{ papel: "Presidencia" }], admin: true },
+    { usuario: "carmen", nombre: "Carmen Demo", papeles: [{ papel: "Secretaría" }] },
+    { usuario: "javier", nombre: "Javier Supuesto", papeles: [{ papel: "Tesorería" }] },
+    { usuario: "nora", nombre: "Nora Imaginaria", papeles: [{ papel: "Coordinación", departamento: "Actividades y eventos" }] },
+  ];
 
   var Sesion = {
     get modo() { return estado.modo; },
     get datos() { return estado.repo; },
-    /** Quien ha entrado (sin claves): { id, nombre, cargo, rol, permisos, … } o null. */
-    get usuario() { var u = usuarioActual(); return u ? Cu().publico(u) : null; },
-    get firma() { return Cu().firma(usuarioActual()); },
-    get esAdmin() { var u = usuarioActual(); return !!(u && u.rol === "admin"); },
-    /** Nombre y cargo de la última sesión (para rellenar la pantalla al volver a entrar). */
-    get ultimo() { return ultimo; },
+    /** Quien ha entrado (sin claves): { id, nombre, cargo, papeles, rol, permisos, lee, escribe, admin }. */
+    get usuario() { return usuarioPublico(); },
+    get firma() { return firma(); },
+    get esAdmin() { return !!(estado.persona && estado.persona.admin); },
     puedeEditar: puedeEditar,
+    puedeVer: puedeVer,
     hayGuardadosPendientes: function () { return pendientes > 0; },
     alCambiar: function (f) { oyentes.push(f); },
+    esperar: function () { return cola; },
+    admin: Admin,
 
-    /** ¿Qué hay en este navegador? "ninguna", "abies" (con usuarios) o "antigua" (una sola contraseña). */
-    tipoBoveda: async function () {
-      var b = await WA.Boveda.leer();
-      if (!b) return "ninguna";
-      if (Cu().esBoveda(b)) return "abies";
-      if (WA.Cripto.esBloque(b)) return "antigua";
-      return "ninguna";
+    /** El directorio: quién está, con sus papeles y su correo. */
+    directorio: function () {
+      if (!estado.abierto) return [];
+      return A().personas({ accesos: estado.abierto.accesos, directorio: estado.abierto.directorio }).filter(function (p) { return p.activo; });
     },
 
-    /**
-     * Entrar desde SweetSuite. s = lo que da SweetSuite.sesion("agora"):
-     * la cuenta (ABIES), quién la representa, su cargo y el secreto de Agora.
-     * Lo de este dispositivo se abre con el secreto (o con uno anterior, si la
-     * cuenta ha cambiado de llave; entonces se vuelve a cifrar con el nuevo).
-     * Quien entra es un usuario de paso, con los permisos de su cargo.
-     */
-    entrarEnSuite: async function (s) {
-      WA.Boveda.usar(s.usuario);
-      var bloque = await WA.Boveda.leer(), doc = null, llave = null, vieja = null;
-      var nuevo = !(bloque && WA.Cripto.esBloque(bloque));
-      if (bloque && WA.Cripto.esBloque(bloque)) {
-        var secretos = [s.secreto].concat(s.anteriores || []);
-        for (var i = 0; i < secretos.length && !doc; i++) {
-          try {
-            var r = await WA.Cripto.descifrar(bloque, secretos[i]);
-            doc = r.objeto;
-            if (i === 0) llave = r.llave; else vieja = r.llave;
-          } catch (e) { if (e.codigo !== "CONTRASENA") throw e; }
-        }
-        if (!doc) throw new Error("Los datos de Agora de este dispositivo no se abren con tu cuenta de SweetSuite.");
+    // ── Entrar ──
+    perfiles: function () { return perfiles().map(function (u) { var p = leerPerfil(u); return { usuario: u, nombre: (p && p.nombre) || u }; }); },
+    olvidarPerfil: olvidarPerfil,
+
+    /** Con usuario y contraseña, en un dispositivo donde ya se entró. */
+    entrar: async function (usuario, contrasena) {
+      var perfil = leerPerfil(usuario);
+      if (!perfil || !perfil.llavero) throw fallo("En este dispositivo no hay nadie con ese usuario. Entra con tu enlace.", "PERFIL");
+      var abierto = await L().abrirPersona(perfil.llavero, contrasena);
+      var yo = await yoDe(usuario, perfil.llavero, abierto);
+      var lectura = perfil.lectura ? await L().descifrarDato(yo.clave, perfil.lectura) : null;
+      var accesos = perfil.accesos, sha = perfil.shaAccesos || null;
+      if (lectura && navigator.onLine) {
+        try {
+          // El llavero de GitHub manda si es más nuevo (cambió la contraseña en otro dispositivo)
+          var remoto = await G().leer(lectura, "comun", G().llavero(usuario));
+          if (remoto) {
+            var ll = JSON.parse(remoto.texto);
+            if (ll.actualizado > perfil.llavero.actualizado) {
+              try { yo = await yoDe(usuario, ll, await L().abrirPersona(ll, contrasena)); } catch (e) { /* otra contraseña: vale la de aquí */ }
+            }
+          }
+          var r = await leerAccesos(lectura);
+          if (r) { accesos = r.accesos; sha = r.sha; }
+        } catch (e) { console.warn("Sin GitHub al entrar: se usa lo de este dispositivo.", e); }
       }
-      if (!llave) llave = await WA.Cripto.crearLlave(s.secreto);
-      if (vieja) await recifrarArchivos(doc, vieja, llave);
-      doc = WA.Esquema.migrar(doc || WA.Esquema.documentoVacio());
-      WA.Nube.preparar(s);
-      var quien = s.representante || { usuario: s.usuario, nombre: s.nombre };
-      var cargo = s.cargo || "Sin cargo";
-      var u = { id: quien.usuario, nombre: quien.nombre, cargo: cargo,
-        // Presidencia hace lo que hacía la cuenta ABIES: recuperar copias, la copia sin cifrar…
-        rol: WA.Permisos.normalizar(cargo).indexOf("presiden") === 0 ? "admin" : "cargo",
-        permisos: WA.Permisos.porDefecto(cargo), activo: true, debeCambiar: false };
-      abrirCon(doc, { suite: true, cabecera: { generacion: 1, usuarios: [u] }, usuarioId: u.id, llaveDatos: llave }, "abierta");
-      await persistir(true);
-      // Y lo de GitHub: con token, se trae y se mezcla (sin esperar)
-      var abierto = estado.doc;
-      await WA.Nube.entrar(s, {
-        doc: function () { return estado.doc; },
-        llave: function () { return estado.cuentas.llaveDatos; },
-        reemplazar: function (otro) { return reemplazar(abierto, otro); },
-      }, { nuevo: nuevo });
+      if (!accesos) throw fallo("No se pueden leer los accesos de la intranet. Revisa la conexión.", "ACCESOS");
+      await entrarCon(yo, accesos, sha, lectura);
     },
+
+    /** Lee un enlace de alta («#alta=…») o de otro dispositivo («#dispositivo=…»). */
+    leerEnlace: function (texto) {
+      var m = String(texto || "").match(/#(alta|dispositivo)=([A-Za-z0-9_-]+)/);
+      if (!m) return null;
+      try {
+        var d = deB64url(m[2]);
+        if (!d.u || !d.t || (m[1] === "alta" && !d.c)) return null;
+        return { tipo: m[1], usuario: d.u, codigo: d.c || null, lectura: d.t };
+      } catch (e) { return null; }
+    },
+
+    /** Quién es el enlace (para saludar antes de pedir nada). */
+    consultarEnlace: async function (enlace) {
+      var res = await G().leer(enlace.lectura, "comun", G().llavero(enlace.usuario));
+      if (!res) throw fallo("No hay ningún alta con este enlace. Pide uno nuevo a la Administración.", "ENLACE");
+      var ll = JSON.parse(res.texto);
+      var caducado = !!(ll.provisional && ll.provisional.caduca && ll.provisional.caduca < new Date().toISOString());
+      return { usuario: enlace.usuario, provisional: !!ll.provisional, caducado: caducado, llavero: ll };
+    },
+
+    /** El enlace de alta + el PIN: se pone la contraseña y se entra. */
+    activar: async function (enlace, pin, nueva) {
+      if (String(nueva || "").length < 10) throw fallo("La contraseña tiene que tener al menos 10 caracteres.", "CORTA");
+      var c = await Sesion.consultarEnlace(enlace);
+      if (!c.provisional) throw fallo("Este enlace ya se usó. Entra con tu contraseña, o pide uno nuevo a la Administración.", "USADO");
+      if (c.caducado) throw fallo("El enlace ha caducado. Pide uno nuevo a la Administración.", "CADUCADO");
+      var abierto;
+      try { abierto = await L().abrirPersona(c.llavero, A().secretoAlta(enlace.codigo, pin)); }
+      catch (e) { throw fallo("El PIN no es correcto.", "PIN"); }
+      var r = await leerAccesos(enlace.lectura);
+      if (!r) throw fallo("No se encuentra la intranet.", "ACCESOS");
+      var tokens = (await A().abrir(r.accesos, enlace.usuario, abierto.privada)).tokens;
+      if (!tokens.comun) throw fallo("Tu alta aún no tiene el token de «comun». Avisa a la Administración.", "TOKEN");
+      var llavero = await L().cambiarSecreto(c.llavero, abierto.maestra, nueva);
+      await G().sustituir(tokens.comun, enlace.lectura, "comun", G().llavero(enlace.usuario), JSON.stringify(llavero, null, 1), "Alta de " + enlace.usuario + ": contraseña puesta");
+      await entrarCon(await yoDe(enlace.usuario, llavero, abierto), r.accesos, r.sha, enlace.lectura);
+    },
+
+    /** En otro dispositivo: el enlace (con el token de lectura) y la contraseña. */
+    anadirDispositivo: async function (enlace, contrasena) {
+      var c = await Sesion.consultarEnlace(enlace);
+      if (c.provisional) throw fallo("Tu alta aún está por activar: usa el enlace de alta y el PIN.", "PROVISIONAL");
+      var abierto = await L().abrirPersona(c.llavero, contrasena);
+      var r = await leerAccesos(enlace.lectura);
+      if (!r) throw fallo("No se encuentra la intranet.", "ACCESOS");
+      await entrarCon(await yoDe(enlace.usuario, c.llavero, abierto), r.accesos, r.sha, enlace.lectura);
+    },
+
+    /** ¿Hay ya una intranet en GitHub? (para la primera vez) */
+    hayIntranet: async function (lectura) {
+      await G().acceso(lectura, "llaves");
+      return !!(await leerAccesos(lectura));
+    },
+
     /**
-     * Trae una copia de la app de antes (datos/traer.js) y la junta con lo de
-     * ahora. Solo Presidencia. Primero se abre (si las credenciales no valen,
-     * no se toca nada); después, sus adjuntos pasan a este dispositivo, cifrados
-     * con la llave de ahora y pendientes de subir, y el documento se mezcla.
+     * La primera vez: crea la intranet vacía y entra como Administración.
+     * o = { usuario, nombre, email, contrasena, papeles, tokens: { lectura, comun, socios, …, llaves } }
+     * Devuelve la clave de recuperación (se enseña una vez).
+     */
+    crearIntranet: async function (o) {
+      var t = o.tokens || {};
+      if (!t.lectura || !t.llaves || !t.comun) throw fallo("Hacen falta al menos los tokens de lectura, «llaves» y «comun».", "TOKEN");
+      if (String(o.contrasena || "").length < 10) throw fallo("La contraseña tiene que tener al menos 10 caracteres.", "CORTA");
+      if (await Sesion.hayIntranet(t.lectura)) throw fallo("Ya hay una intranet en GitHub: entra con tu enlace.", "YA");
+      var r = await A().crearIntranet(o);
+      await G().sustituir(t.comun, t.lectura, "comun", G().llavero(r.llavero.usuario), JSON.stringify(r.llavero, null, 1), "Intranet creada (llavero)");
+      var sha = await G().escribir(t.llaves, "llaves", G().ACCESOS, JSON.stringify(r.estado.accesos, null, 1), null, "Intranet creada");
+      var usuario = r.llavero.usuario;
+      await entrarCon(await yoDe(usuario, r.llavero, { maestra: r.maestra, privada: r.privada }), r.estado.accesos, sha, t.lectura);
+      return r.recuperacion;
+    },
+
+    /**
+     * Con la clave de recuperación de la asociación (si nadie de la
+     * Administración puede entrar): da un enlace nuevo a quien se elija.
+     */
+    recuperar: async function (lectura, codigo) {
+      var r = await leerAccesos(lectura);
+      if (!r) throw fallo("No se encuentra la intranet.", "ACCESOS");
+      var priv = await L().abrirRecuperacion(r.accesos, codigo);
+      var adm = await A().abrir(r.accesos, L().RECUPERACION, priv);
+      return {
+        personas: A().personas(adm).filter(function (p) { return p.activo; }),
+        reiniciar: async function (usuario) {
+          var x = await A().reiniciar(adm, usuario);
+          await G().sustituir(adm.tokens.comun, lectura, "comun", G().llavero(usuario), JSON.stringify(x.llavero, null, 1), "Recuperación: enlace nuevo para " + usuario);
+          await G().escribir(adm.tokens.llaves, "llaves", G().ACCESOS, JSON.stringify(x.estado.accesos, null, 1), r.sha, "Recuperación: enlace nuevo para " + usuario);
+          return { usuario: usuario, enlace: base() + "#alta=" + b64url({ u: usuario, c: x.codigo, t: lectura }), pin: x.pin, dias: A().DIAS_ENLACE };
+        },
+      };
+    },
+
+    // ── Mi cuenta ──
+    cambiarMiContrasena: async function (actual, nueva) {
+      exigirAbierta();
+      if (String(nueva || "").length < 10) throw fallo("La contraseña nueva tiene que tener al menos 10 caracteres.", "CORTA");
+      var abierto;
+      try { abierto = await L().abrirPersona(estado.yo.llavero, actual); } catch (e) { throw fallo("La contraseña actual no es correcta.", "CONTRASENA"); }
+      var llavero = await L().cambiarSecreto(estado.yo.llavero, abierto.maestra, nueva);
+      var t = estado.abierto.tokens;
+      await G().sustituir(t.comun, t.lectura, "comun", G().llavero(estado.yo.usuario), JSON.stringify(llavero, null, 1), "Contraseña nueva de " + estado.yo.usuario);
+      estado.yo.llavero = llavero;
+      var perfil = leerPerfil(estado.yo.usuario);
+      if (perfil) { perfil.llavero = llavero; guardarPerfil(estado.yo.usuario, perfil); }
+    },
+    /** Un enlace para entrar en otro dispositivo (con tu contraseña). */
+    enlaceDispositivo: function () {
+      exigirAbierta();
+      return base() + "#dispositivo=" + b64url({ u: estado.yo.usuario, t: estado.abierto.tokens.lectura });
+    },
+
+    /**
+     * Trae una copia (de Agora o de la app de antes, datos/traer.js) y la junta
+     * con lo de ahora. Solo la Administración. Lo que no pueda leer quien la
+     * trae no se queda: se reparte entre los compartimentos al subir.
      */
     traerCopia: async function (lectura, o) {
-      exigirAbierta();
-      if (!estado.cuentas.suite) throw new Error("Solo dentro de SweetSuite.");
-      if (!Sesion.esAdmin) throw new Error("Traer la copia de antes es cosa de Presidencia.");
+      exigirAdmin();
       var abierta = await WA.Traer.abrir(lectura, o);
       await cola;
-      var llave = estado.cuentas.llaveDatos;
       for (var i = 0; i < abierta.adjuntos.length; i++) {
         var id = abierta.adjuntos[i][0];
-        await WA.Boveda.escribirArchivo(id, await WA.Cripto.cifrarBytes(abierta.adjuntos[i][1], llave));
+        await WA.Boveda.escribirArchivo(id, await WA.Cripto.cifrarBytes(abierta.adjuntos[i][1], { clave: estado.yo.clave }));
         WA.Nube.adjuntoNuevo(id);
       }
       var doc = estado.doc, mezcla = WA.Traer.aplicar(doc, abierta.doc);
       Object.keys(doc).forEach(function (k) { delete doc[k]; });
       Object.assign(doc, mezcla);
       var socios = abierta.doc.socios.length;
-      await estado.repo.anotar("alta", "copias", "Copia de antes: " + socios + (socios === 1 ? " socio" : " socios") +
+      await estado.repo.anotar("alta", "config", "Copia traída: " + socios + (socios === 1 ? " socio" : " socios") +
         " y " + abierta.adjuntos.length + (abierta.adjuntos.length === 1 ? " adjunto" : " adjuntos"));
       return { socios: socios, archivos: abierta.adjuntos.length, faltan: abierta.faltan };
     },
 
-    /** Espera a que acaben los guardados en curso (SweetSuite, antes de salir). */
-    esperar: function () { return cola; },
-
-    /** Primera vez: bóveda vacía con la contraseña del archivo y la cuenta ABIES. */
-    crear: async function (o) {
-      await bovedaNueva(WA.Esquema.documentoVacio(), [], o);
+    /** Demostración: datos y personas inventados, sin guardar nada. */
+    demostracion: function (usuario) {
+      var p = DEMO.filter(function (x) { return x.usuario === usuario; })[0] || DEMO[0];
+      estado.yo = null;
+      estado.persona = Object.assign({ email: "", activo: true }, p);
+      estado.permisos = P().de(estado.persona);
+      var llaves = {};
+      WA.Compartimentos.IDS.forEach(function (c) { if (estado.permisos.lee.indexOf(c) >= 0) llaves[c] = true; });
+      estado.abierto = { accesos: { personas: {} }, llaves: llaves, tokens: {}, directorio: { personas: {}, departamentos: P().DEPARTAMENTOS } };
+      var trozos = WA.Compartimentos.partir(WA.Demo.documentoDemo()), quedan = {};
+      Object.keys(llaves).forEach(function (c) { quedan[c] = trozos[c]; });
+      abrirCon(WA.Compartimentos.juntar(quedan), "demostración", WA.Repositorio.archivosEnMemoria(WA.Demo.archivosDemo()));
     },
+    personasDemo: function () { return DEMO.map(function (p) { return { usuario: p.usuario, nombre: p.nombre, cargo: P().textoPapeles(p) }; }); },
 
-    /** Entrar: nombre, cargo, contraseña personal y contraseña del archivo. */
-    entrar: async function (o) {
-      var b = await WA.Boveda.leer();
-      if (!Cu().esBoveda(b)) throw new Error("No hay datos de ABIES en este navegador.");
-      var c = await Cu().abrir(b, o);
-      var antes = c.doc.esquema;
-      c.doc = WA.Esquema.migrar(c.doc);
-      abrirCon(c.doc, c, "abierta");
-      await persistir(); // guarda el último acceso (y los datos ya migrados, si hacía falta)
-      return { migrado: antes !== c.doc.esquema };
-    },
-
-    /** Los datos de antes de los usuarios (una sola contraseña) pasan a una bóveda de ABIES. */
-    actualizarAntigua: async function (o) {
-      var bloque = await WA.Boveda.leer();
-      var r = await WA.Cripto.descifrar(bloque, o.contrasenaAntigua);
-      var doc = WA.Esquema.migrar(r.objeto), adjuntos = [];
-      for (var i = 0, ids = idsDocumentos(doc); i < ids.length; i++) {
-        var a = await WA.Boveda.leerArchivo(ids[i]);
-        if (a) adjuntos.push([ids[i], await WA.Cripto.descifrarBytes(a, r.llave)]);
-      }
-      return bovedaNueva(doc, adjuntos, o);
-    },
-
-    /**
-     * Recupera una copia.
-     *  · Copia de ABIES (cifrada): se abre con nombre, cargo y las dos contraseñas
-     *    de esa copia; sustituye todo lo de este navegador (usuarios incluidos).
-     *  · Copia antigua cifrada: hace falta su contraseña (o.contrasenaCopia).
-     *  · Copia sin cifrar o antigua: con sesión de administración abierta, sus datos
-     *    sustituyen a los actuales y se conservan los usuarios; sin sesión, se crea
-     *    una bóveda nueva (o.contrasenaArchivo y o.contrasenaAdmin).
-     */
-    restaurar: async function (lectura, o) {
-      if (estado.modo === "abierta" && !Sesion.esAdmin) throw new Error("Solo la cuenta de administración puede recuperar copias.");
-      if (lectura.boveda) {
-        var c = await Cu().abrir(lectura.boveda, o);   // comprueba antes de tocar nada
-        c.doc = WA.Esquema.migrar(c.doc);
-        var archivos = lectura.archivos || {}, ids = Object.keys(archivos);
-        await WA.Boveda.borrarArchivos();
-        for (var i = 0; i < ids.length; i++) await WA.Boveda.escribirArchivo(ids[i], WA.Cripto.archivoDesdeBase64(archivos[ids[i]]));
-        c.doc.meta.cambiosDesdeCopia = 0;
-        abrirCon(c.doc, c, "abierta");
-        await persistir();
-        WA.Boveda.pedirPersistencia();
-        return { archivos: ids.length, faltan: idsDocumentos(c.doc).length - ids.length };
-      }
-      // Copias antiguas o sin cifrar: primero, el documento y los adjuntos en claro.
-      var objeto, llaveCopia = null;
-      if (lectura.cifrada) {
-        var r = await WA.Cripto.descifrar(lectura.bloque, o.contrasenaCopia);
-        objeto = r.objeto; llaveCopia = r.llave;
-      } else objeto = lectura.documento;
-      var doc = WA.Esquema.migrar(objeto), adjuntos = [], arch = lectura.archivos || {};
-      for (var k = 0, ids2 = idsDocumentos(doc); k < ids2.length; k++) {
-        var a = arch[ids2[k]];
-        if (!a) continue;
-        adjuntos.push([ids2[k], lectura.cifrada ? await WA.Cripto.descifrarBytes(WA.Cripto.archivoDesdeBase64(a), llaveCopia) : WA.Cripto.desdeBase64(a.datos)]);
-      }
-      doc.meta.cambiosDesdeCopia = 0;
-      if (estado.modo === "abierta") {
-        if (!Sesion.esAdmin) throw new Error("Solo la cuenta de administración puede recuperar copias.");
-        await cola;
-        var llave = estado.cuentas.llaveDatos, listos = [];
-        for (var j = 0; j < adjuntos.length; j++) listos.push([adjuntos[j][0], await WA.Cripto.cifrarBytes(adjuntos[j][1], llave)]);
-        await WA.Boveda.borrarArchivos();
-        for (var m = 0; m < listos.length; m++) await WA.Boveda.escribirArchivo(listos[m][0], listos[m][1]);
-        abrirCon(doc, estado.cuentas, "abierta");
-        await persistir();
-        return { archivos: listos.length, faltan: idsDocumentos(doc).length - listos.length };
-      }
-      return bovedaNueva(doc, adjuntos, o);
-    },
-
-    /** Demostración: datos y usuarios inventados, sin guardar nada. Se entra con el cargo elegido. */
-    demostracion: function (usuarioId) {
-      var cab = cabeceraDemo();
-      var c = { cabecera: cab, usuarioId: usuarioId || "demo-admin", llaveArchivo: null, llaveDatos: null };
-      abrirCon(WA.Demo.documentoDemo(), c, "demostración", WA.Repositorio.archivosEnMemoria(WA.Demo.archivosDemo()));
-    },
-    usuariosDemo: function () { return cabeceraDemo().usuarios.map(function (u) { return Cu().publico(u); }); },
-
-    /** Bloquea: suelta datos y claves de la memoria. Lo guardado sigue cifrado. */
+    /** Bloquea: suelta datos, llaves y tokens de la memoria. Lo guardado sigue cifrado. */
     bloquear: async function () {
       await cola;
-      if (WA.Nube) WA.Nube.salir();
-      estado.doc = null; estado.cuentas = null; estado.repo = null; estado.modo = "cerrada";
+      if (estado.modo === "abierta" && WA.Nube.pendiente() && navigator.onLine) { try { await WA.Nube.subirAhora(); } catch (e) { /* se subirá al volver */ } }
+      WA.Nube.salir();
+      estado.doc = null; estado.repo = null; estado.yo = null; estado.abierto = null; estado.persona = null; estado.permisos = null;
+      estado.modo = "cerrada";
       avisar();
-    },
-
-    /** Borra del navegador los datos guardados (no las copias descargadas). */
-    borrarDelNavegador: async function () {
-      await cola;
-      await WA.Boveda.borrar();
-      await WA.Boveda.borrarArchivos();
-    },
-
-    // ── Usuarios ──────────────────────────────────────────────────────────
-    usuarios: function () {
-      return estado.cuentas ? estado.cuentas.cabecera.usuarios.map(function (u) { return Cu().publico(u); }) : [];
-    },
-    anadirUsuario: async function (o) {
-      if (demo()) {
-        if (!Sesion.esAdmin) throw new Error("Solo la cuenta de administración puede hacer esto.");
-        var t = new Date().toISOString();
-        estado.cuentas.cabecera.usuarios.push({ id: WA.Esquema.nuevoId(), nombre: o.nombre, cargo: o.cargo, rol: "cargo",
-          permisos: o.permisos || WA.Permisos.porDefecto(o.cargo), activo: true, debeCambiar: true, creado: t, modificado: t });
-        avisar(); return;
-      }
-      exigirAbierta();
-      var u = await Cu().anadirUsuario(estado.cuentas, o);
-      await estado.repo.anotar("alta", "usuarios", u.nombre + " · " + u.cargo);
-      return u;
-    },
-    editarUsuario: async function (id, o) {
-      if (demo()) {
-        var x = estado.cuentas.cabecera.usuarios.filter(function (u) { return u.id === id; })[0];
-        if (x && x.rol !== "admin") Object.assign(x, { nombre: o.nombre || x.nombre, cargo: o.cargo || x.cargo, permisos: o.permisos || x.permisos });
-        avisar(); return;
-      }
-      exigirAbierta();
-      var u = Cu().editarUsuario(estado.cuentas, id, o);
-      await estado.repo.anotar("cambio", "usuarios", u.nombre + " · " + u.cargo + " (nombre, cargo o permisos)");
-      return u;
-    },
-    restablecerContrasena: async function (id, contrasena) {
-      if (demo()) { var x = estado.cuentas.cabecera.usuarios.filter(function (u) { return u.id === id; })[0]; if (x) { x.activo = true; x.debeCambiar = true; } avisar(); return; }
-      exigirAbierta();
-      var r = await Cu().restablecerContrasena(estado.cuentas, id, contrasena);
-      await estado.repo.anotar("cambio", "usuarios", r.nombre + " · " + r.cargo + " (contraseña provisional)");
-    },
-    /** Desactiva y cambia la clave de datos; los adjuntos se vuelven a cifrar con la nueva. */
-    desactivarUsuario: async function (id) {
-      if (demo()) { var x = estado.cuentas.cabecera.usuarios.filter(function (u) { return u.id === id; })[0]; if (x && x.rol !== "admin") x.activo = false; avisar(); return; }
-      exigirAbierta();
-      await cola;
-      var quien = Cu().publico(estado.cuentas.cabecera.usuarios.filter(function (u) { return u.id === id; })[0] || { nombre: "?", cargo: "" });
-      var vieja = await Cu().desactivarUsuario(estado.cuentas, id);
-      await recifrarArchivos(estado.doc, vieja, estado.cuentas.llaveDatos);
-      await estado.repo.anotar("baja", "usuarios", quien.nombre + " · " + quien.cargo + " (desactivado; nueva clave de datos)");
-    },
-    cambiarMiContrasena: async function (actual, nueva) {
-      if (demo()) throw new Error("En la demostración no hay contraseñas.");
-      exigirAbierta();
-      await Cu().cambiarPropia(estado.cuentas, actual, nueva);
-      await persistir();
-    },
-    cambiarContrasenaArchivo: async function (actual, nueva) {
-      if (demo()) throw new Error("En la demostración no hay contraseñas.");
-      exigirAbierta();
-      await cola;
-      await Cu().cambiarContrasenaArchivo(estado.cuentas, actual, nueva, await WA.Boveda.leer());
-      await estado.repo.anotar("cambio", "usuarios", "Contraseña del archivo");
-    },
-
-    /**
-     * Arma el contenido del archivo de copia. Cifrada: la bóveda tal cual y los
-     * adjuntos ya cifrados (se abre con las mismas credenciales). Sin cifrar: solo
-     * administración (y en la demostración, que no tiene claves).
-     */
-    contenidoCopia: async function (cifrada) {
-      var doc = await estado.repo.documento();
-      var archivos = {}, ids = idsDocumentos(doc), i;
-      if (cifrada) {
-        exigirAbierta();
-        await cola;
-        for (i = 0; i < ids.length; i++) {
-          var r = await WA.Boveda.leerArchivo(ids[i]);
-          if (r) archivos[ids[i]] = WA.Cripto.archivoABase64(r);
-        }
-        return WA.Copia.sobreBoveda(await WA.Boveda.leer(), archivos);
-      }
-      if (!demo() && !Sesion.esAdmin) throw new Error("Solo la cuenta de administración puede descargar una copia sin cifrar.");
-      for (i = 0; i < ids.length; i++) {
-        var b = await estado.repo.leerArchivo(ids[i]);
-        if (b) archivos[ids[i]] = { datos: WA.Cripto.aBase64(b) };
-      }
-      return WA.Copia.sobreAbiertoAbies(doc, archivos);
     },
   };
 

@@ -1,37 +1,34 @@
 /*
- * Agora — Guardar en GitHub y traer lo de los demás.
+ * Intranet ABIES — Guardar en GitHub y traer lo de los demás, por compartimentos.
  *
  * Lo de la asociación se guarda en dos sitios, siempre cifrado:
  *
- *   1. En este dispositivo (IndexedDB, ver datos/boveda.js), en cuanto cambia algo.
- *   2. En GitHub (Agora-Data), unos segundos después con el autoguardado
- *      (encendido de serie), al pulsar Guardar o ⌘S, o al volver a SweetSuite.
+ *   1. En este dispositivo (IndexedDB, datos/boveda.js), en cuanto cambia algo,
+ *      cifrado con una clave que sale de la contraseña de quien entra.
+ *   2. En GitHub, unos segundos después (autoguardado), al pulsar Guardar o ⌘S:
+ *      el documento se PARTE (datos/compartimentos.js) y cada trozo va a su
+ *      repositorio (datos-<compartimento>/datos.enc), cifrado con su llave.
  *
- * Cada miembro de la junta guarda con su token. Si otro ha guardado entre
- * medias, GitHub rechaza la escritura: se trae lo suyo, se MEZCLA registro a
- * registro (datos/mezcla.js) y se vuelve a intentar. Así nadie pisa a nadie.
+ * Solo se trae lo que se puede leer (se tiene su llave) y solo se sube lo que
+ * se puede escribir (lo dicen los papeles y hace falta su token). Si otro
+ * guardó entre medias, GitHub rechaza la escritura: se trae lo suyo, se MEZCLA
+ * registro a registro (datos/mezcla.js) y se vuelve a intentar.
  *
- * Los adjuntos van aparte (adjuntos/<id>.enc). Se suben antes que el documento
- * que los nombra y se bajan cuando alguien los abre. Lo que falta por subir o
- * por borrar se apunta en este dispositivo.
- *
- * Las llaves: el secreto de Agora es el mismo para todos los representantes
- * (sale de la clave de la cuenta ABIES), pero cada dispositivo cifra con su
- * propia sal. Lo de los demás se abre derivando la llave de su sal, una vez.
+ * Los adjuntos van en el repositorio de su compartimento (adjuntos/<id>.enc).
+ * Cada vez que se sincroniza se mira también accesos.json: si la Administración
+ * ha cambiado algo (una llave que rota, un papel nuevo), la sesión lo recoge.
  */
 (function (raiz) {
   "use strict";
   var WA = raiz.WA;
   var G = function () { return WA.GitHub; };
+  var C = function () { return WA.Compartimentos; };
 
   var S = {
-    ctx: null,          // { doc(), llave(), reemplazar(doc) }: lo que da la sesión
-    s: null,            // la sesión de SweetSuite (cuenta, representante, secretos)
-    token: null, sha: null, estado: "local", error: null,
-    llaves: {},         // sal → llave derivada
-    cambios: 0,         // cambios locales (para saber si lo subido era lo último)
-    virgen: false,      // documento recién creado aquí, sin tocar: lo de GitHub manda
-    gen: 0,             // cada entrada; lo que empezó en una anterior no sigue
+    ctx: null,        // { doc(), reemplazar(doc), clave (la de este dispositivo), alAccesos(accesos, sha) }
+    p: null,          // { usuario, nombre, lee, escribe, llaves, tokens }
+    sha: {}, subido: {}, llaveRemota: {}, shaAccesos: null,
+    estado: "local", error: null, virgen: false, gen: 0,
   };
 
   var ls = {
@@ -39,148 +36,203 @@
     set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* lleno o bloqueado */ } },
     del: function (k) { try { localStorage.removeItem(k); } catch (e) { /* nada */ } },
   };
-  // Lo de la cuenta en este dispositivo (y lo de cada representante, con «@»)
-  var k = function (n) { return "sweetsuite_agora_" + n + ":" + S.s.usuario; };
-  var kRep = function (n) { return k(n) + (S.s.representante ? "@" + S.s.representante.usuario : ""); };
-  var fallo = function (msg, code) { var e = new Error(msg); e.code = code; return e; };
+  var k = function (n) { return WA.Entorno.prefijo + "nube:" + S.p.usuario + ":" + n; };
+  var leerJSON = function (n, def) { try { var v = JSON.parse(ls.get(k(n))); return v == null ? def : v; } catch (e) { return def; } };
+  var ponerJSON = function (n, v) { ls.set(k(n), JSON.stringify(v)); };
 
-  // ── Las llaves ──────────────────────────────────────────────────────────
-  /** Prueba a abrir algo cifrado con la llave de su sal (la de la cuenta o una anterior). */
-  async function conLlave(sal, iter, probar) {
-    var hecha = S.llaves[sal];
-    if (hecha) {
-      try { return await probar(hecha); } catch (e) { if (e.codigo !== "CONTRASENA") throw e; }
-    }
-    var secretos = [S.s.secreto].concat(S.s.anteriores || []);
-    for (var i = 0; i < secretos.length; i++) {
-      var llave = await WA.Cripto.llaveConSal(secretos[i], sal, iter);
-      try {
-        var r = await probar(llave);
-        S.llaves[sal] = llave;
-        return r;
-      } catch (e) { if (e.codigo !== "CONTRASENA") throw e; }
-    }
-    throw fallo("Lo guardado en GitHub no se abre con la cuenta de " + S.s.nombre, "CONTRASENA");
-  }
-  var abrir = function (bloque) { return conLlave(bloque.sal, bloque.iter, function (l) { return WA.Cripto.abrirConLlave(bloque, l); }); };
-  var salDe = function (llave) { return WA.Cripto.aBase64(llave.sal); };
-
-  // ── El token: cifrado en este dispositivo, uno por representante ────────
-  async function leerToken() {
-    var t = ls.get(kRep("token"));
-    if (!t) return null;
-    try { return (await abrir(JSON.parse(t))).token || null; } catch (e) { return null; }
-  }
-  async function guardarToken() {
-    if (S.token) ls.set(kRep("token"), JSON.stringify(await WA.Cripto.cifrar({ token: S.token }, S.ctx.llave())));
+  /** Una huella rápida de un texto (FNV-1a), para saber si un trozo cambió desde que se subió. */
+  function huella(s) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return s.length.toString(36) + "." + h.toString(36);
   }
 
-  // ── Lo pendiente ────────────────────────────────────────────────────────
+  /** La huella de un trozo, sin la fecha de «modificado» del documento entero (cambia con cualquier cosa). */
+  function huellaTrozo(t) {
+    var m = t.meta || {};
+    return huella(JSON.stringify(Object.assign({}, t, { meta: { creado: m.creado, cambios: m.cambios } })));
+  }
+
+  // ── Qué se lee y qué se escribe ───────────────────────────────────────────
+  var lectura = function () { return S.p && S.p.tokens.lectura; };
+  function seLee() { return S.p ? S.p.lee.filter(function (c) { return S.p.llaves[c]; }) : []; }
+  function seEscribe() { return S.p ? S.p.escribe.filter(function (c) { return S.p.llaves[c] && S.p.tokens[c]; }) : []; }
+
+  // ── Lo pendiente ──────────────────────────────────────────────────────────
   function listaAdjuntos() {
-    try { var l = JSON.parse(ls.get(k("adjuntos"))); if (l && Array.isArray(l.subir) && Array.isArray(l.borrar)) return l; } catch (e) { /* vacía */ }
-    return { subir: [], borrar: [] };
+    var l = leerJSON("adjuntos", null);
+    return l && Array.isArray(l.subir) && Array.isArray(l.borrar) ? l : { subir: [], borrar: [] };
   }
-  function ponerLista(l) {
-    if (!l.subir.length && !l.borrar.length) ls.del(k("adjuntos")); else ls.set(k("adjuntos"), JSON.stringify(l));
-  }
+  function ponerLista(l) { if (!l.subir.length && !l.borrar.length) ls.del(k("adjuntos")); else ponerJSON("adjuntos", l); }
   function pendiente() {
-    if (!S.s) return false;
+    if (!S.p) return false;
     var l = listaAdjuntos();
     return ls.get(k("pendiente")) === "1" || l.subir.length > 0 || l.borrar.length > 0;
   }
-  var autoguardado = function () { return !S.s || ls.get(kRep("auto")) !== "0"; };
+  var autoguardado = function () { return !S.p || ls.get(k("auto")) !== "0"; };
+  /** ¿Hay algo en GitHub cifrado con una llave que ya rotó? Quien puede escribir lo vuelve a cifrar. */
+  function hayQueRecifrar() {
+    return seEscribe().some(function (c) { return S.llaveRemota[c] && S.llaveRemota[c] !== S.p.llaves[c].actual.id; });
+  }
 
-  // ── El estado (el pie de la barra lateral y la tarjeta en SweetSuite) ───
-  var PARA_SUITE = { ok: "ok", subiendo: "subiendo", pendiente: "pendiente", local: "", auth: "error", error: "error" };
-  var TEXTO_SUITE = { ok: "Guardado en GitHub", subiendo: "Guardando…", pendiente: "Cambios sin subir",
-    local: "Sin token: solo en este dispositivo", auth: "Revisa el token" };
+  // ── El estado (el pie de la barra lateral) ────────────────────────────────
   function estado(e, error) {
     S.estado = e;
     S.error = error || null;
     if (WA.App && WA.App.pintarEstado) WA.App.pintarEstado();
-    // Con Ajustes › Sincronización a la vista, que su estado sea el de ahora
     if (WA.App && /ajustes\/sincronizacion/.test(location.hash) && !document.querySelector("dialog[open]")) WA.App.repintar();
-    if (WA.Suite && S.s) WA.Suite.estado("agora", PARA_SUITE[e] || "", TEXTO_SUITE[e] || S.error || "Error al guardar");
   }
   function textoEstado() {
     switch (S.estado) {
       case "ok": return "Todo guardado y subido a GitHub, cifrado.";
-      case "subiendo": return "Subiendo los cambios a GitHub…";
+      case "subiendo": return "Sincronizando con GitHub…";
       case "pendiente": return autoguardado()
         ? "Guardado en este dispositivo. Se subirá a GitHub en cuanto haya conexión."
-        : "Guardado en este dispositivo. Súbelo con Guardar, ⌘S o al volver a SweetSuite.";
-      case "local": return "Guardado solo en este dispositivo. Pega tu token de GitHub para compartirlo con la junta en " + G().REPO.repo + ".";
-      case "auth": return S.error || "El token de GitHub no vale: cámbialo en Ajustes.";
-      default: return S.error || "No se ha podido guardar en GitHub.";
+        : "Guardado en este dispositivo. Súbelo con Guardar o ⌘S.";
+      case "local": return "Sin conexión con GitHub: lo de aquí se queda en este dispositivo hasta que la haya.";
+      case "auth": return S.error || "Un token de GitHub no vale: avisa a la Administración.";
+      default: return S.error || "No se ha podido sincronizar con GitHub.";
     }
   }
   function errorSync(e) {
     console.error(e);
     if (e.code === "AUTH") return estado("auth", e.message);
-    if (e.code === "CONTRASENA") return estado("error", e.message);
-    if (e.code === "LLAVERO_PENDIENTE" || e.code === "LLAVERO") return estado("error", e.message);
+    if (e.code === "CONTRASENA" || e.codigo === "CONTRASENA") return estado("error", e.message);
     if (!navigator.onLine || e instanceof TypeError) return estado("pendiente");
     estado("error", e.message || String(e));
   }
 
-  // ── El resumen de la tarjeta de Agora en el inicio de SweetSuite ────────
-  var tResumen = null;
-  function resumen() {
-    clearTimeout(tResumen);
-    tResumen = setTimeout(function () {
-      if (!S.ctx || !WA.Suite || !WA.Suite.resumen) return;
-      try { WA.Suite.resumen("agora", { lineas: lineasResumen(S.ctx.doc(), WA.Fechas.hoy()) }); } catch (e) { console.error(e); }
-    }, 300);
-  }
-  function lineasResumen(doc, hoy) {
-    var activos = (doc.socios || []).filter(function (s) { return WA.Socios.activoEn(s, hoy); }).length;
-    var deuda = WA.Cuotas.deudores(doc.cuotas).reduce(function (t, d) { return t + d.total; }, 0);
-    var A = WA.Actividades;
-    var prox = A.ordenar(doc.actividades || []).filter(function (x) { return A.fechaDe(x) >= hoy && x.estado !== "cancelada"; })[0];
-    return [
-      activos + (activos === 1 ? " socio activo" : " socios activos"),
-      deuda ? "Cuotas pendientes: " + WA.Dinero.formatear(deuda) : "Cuotas al día",
-      prox ? "Próxima: " + prox.titulo + " · " + WA.Fechas.corta(A.fechaDe(prox)) : "Sin actividades próximas",
-    ];
+  // ── Traer ─────────────────────────────────────────────────────────────────
+  /** accesos.json: si ha cambiado, la sesión vuelve a abrir sus llaves. */
+  async function traerAccesos() {
+    var res = await G().leer(lectura(), "llaves", G().ACCESOS);
+    if (!res || res.sha === S.shaAccesos) return;
+    S.shaAccesos = res.sha;
+    await S.ctx.alAccesos(JSON.parse(res.texto), res.sha);
   }
 
-  // ── Subir ───────────────────────────────────────────────────────────────
-  var tSubida = null, subiendo = null, otraVez = false;
-  function programarSubida(ms) {
-    clearTimeout(tSubida);
-    tSubida = setTimeout(subir, ms);
+  /** Lo de cada compartimento que se lee, mezclado con lo de aquí. */
+  async function traer() {
+    var actual = S.ctx.doc(), partes = C().partir(actual), cambio = false, quitados = [];
+    var lee = seLee();
+    for (var i = 0; i < lee.length; i++) {
+      var comp = lee[i];
+      var res = await G().leer(lectura(), comp, G().DATOS);
+      if (!res) { S.sha[comp] = null; continue; }
+      var bloque = JSON.parse(res.texto);
+      S.llaveRemota[comp] = bloque.llave;   // aunque no haya cambiado: por si su llave rotó
+      if (res.sha === S.sha[comp]) continue;
+      var remoto = await WA.Llaves.descifrarTrozo(bloque, S.p.llaves[comp]);
+      var mezcla = S.virgen ? WA.Esquema.migrar(remoto) : WA.Mezcla.mezclar(partes[comp], remoto);
+      quitados = quitados.concat(WA.Mezcla.borradosNuevos(partes[comp], remoto));
+      partes[comp] = C().partir(mezcla)[comp];
+      S.sha[comp] = res.sha;
+      S.llaveRemota[comp] = bloque.llave;
+      // Lo que se acaba de traer ya está en GitHub: no hace falta volver a subirlo
+      if (huellaTrozo(C().partir(remoto)[comp]) === huellaTrozo(partes[comp])) S.subido[comp] = huellaTrozo(partes[comp]);
+      cambio = true;
+    }
+    ponerJSON("sha", S.sha);
+    ponerJSON("subido", S.subido);
+    ponerJSON("llaveRemota", S.llaveRemota);
+    S.virgen = false;
+    if (!cambio) return;
+    var trozos = {};
+    lee.forEach(function (c) { trozos[c] = partes[c]; });
+    var nuevo = C().juntar(trozos);
+    if (JSON.stringify(nuevo) !== JSON.stringify(WA.Esquema.migrar(actual))) await S.ctx.reemplazar(nuevo);
+    for (var j = 0; j < quitados.length; j++) await WA.Boveda.borrarArchivo(quitados[j]).catch(function () {});
   }
+
+  // ── Subir ─────────────────────────────────────────────────────────────────
+  var tSubida = null, subiendo = null, otraVez = false;
+  function programarSubida(ms) { clearTimeout(tSubida); tSubida = setTimeout(subir, ms); }
 
   /** Un cambio guardado en este dispositivo: queda pendiente y, con autoguardado, se sube en unos segundos. */
   function cambio() {
     if (!S.ctx) return;
-    S.cambios++;
     S.virgen = false;
     ls.set(k("pendiente"), "1");
-    if (!S.token) estado("local");
-    else if (autoguardado()) programarSubida(5000);
+    if (!lectura()) estado("local");
+    else if (autoguardado()) programarSubida(4000);
     else estado("pendiente");
-    resumen();
+  }
+
+  var mensaje = function (comp) { return "Intranet ABIES (" + comp + "): cambios de " + (S.p.nombre || S.p.usuario); };
+
+  async function subirTrozos() {
+    for (var intento = 0; ; intento++) {
+      var partes = C().partir(S.ctx.doc()), escribe = seEscribe();
+      try {
+        for (var i = 0; i < escribe.length; i++) {
+          var comp = escribe[i], h = huellaTrozo(partes[comp]), llave = S.p.llaves[comp].actual;
+          if (h === S.subido[comp] && (S.llaveRemota[comp] || llave.id) === llave.id) continue;
+          var bloque = await WA.Llaves.cifrarTrozo(comp, partes[comp], llave);
+          S.sha[comp] = await G().escribir(S.p.tokens[comp], comp, G().DATOS, JSON.stringify(bloque), S.sha[comp], mensaje(comp));
+          S.subido[comp] = h;
+          S.llaveRemota[comp] = llave.id;
+          ponerJSON("sha", S.sha);
+          ponerJSON("subido", S.subido);
+          ponerJSON("llaveRemota", S.llaveRemota);
+        }
+        return;
+      } catch (e) {
+        // Otro guardó antes: se trae lo suyo, se mezcla y se reintenta
+        if (e.code !== "CONFLICT" || intento >= 3) throw e;
+        await traer();
+      }
+    }
+  }
+
+  /** El compartimento de un adjunto, por su ficha. */
+  function compartimentoDe(id) {
+    var d = (S.ctx.doc().documentos || []).filter(function (x) { return x.id === id; })[0];
+    return d ? C().deDocumento(d) : null;
+  }
+
+  async function subirAdjuntos() {
+    var l = listaAdjuntos();
+    var siguen = { subir: [], borrar: [] };
+    for (var i = 0; i < l.subir.length; i++) {
+      var id = l.subir[i], comp = compartimentoDe(id);
+      if (!comp) continue;   // ya no está la ficha
+      if (!S.p.tokens[comp] || !S.p.llaves[comp]) { siguen.subir.push(id); continue; }
+      var r = await WA.Boveda.leerArchivo(id);
+      if (r) {
+        var bytes = await WA.Cripto.descifrarBytes(r, { clave: S.ctx.clave });
+        var bloque = await WA.Llaves.cifrarBytes(bytes, S.p.llaves[comp].actual);
+        await G().sustituir(S.p.tokens[comp], lectura(), comp, G().adjunto(id), JSON.stringify(bloque), "Intranet ABIES: adjunto");
+      }
+    }
+    for (var j = 0; j < l.borrar.length; j++) {
+      var b = l.borrar[j];
+      if (!S.p.tokens[b.comp]) { siguen.borrar.push(b); continue; }
+      await G().borrar(S.p.tokens[b.comp], b.comp, G().adjunto(b.id), "Intranet ABIES: quitar adjunto", lectura());
+    }
+    // Lo que se añadió mientras tanto, también
+    var ahora = listaAdjuntos();
+    ahora.subir.forEach(function (x) { if (l.subir.indexOf(x) < 0 && siguen.subir.indexOf(x) < 0) siguen.subir.push(x); });
+    ahora.borrar.forEach(function (x) { if (!l.borrar.some(function (y) { return y.id === x.id; })) siguen.borrar.push(x); });
+    ponerLista(siguen);
   }
 
   async function subir() {
     clearTimeout(tSubida);
     if (!S.ctx) return;
-    if (!S.token) return estado("local");
+    if (!lectura()) return estado("local");
     if (!navigator.onLine) return estado("pendiente");
     if (subiendo) { otraVez = true; return subiendo; }
     var gen = S.gen;
     subiendo = (async function () {
       estado("subiendo");
-      var hechos = S.cambios;
       try {
+        ls.del(k("pendiente"));
         await subirAdjuntos();
-        await escribirMezclando();
+        await subirTrozos();
         if (gen !== S.gen) return;
-        if (S.cambios === hechos) ls.del(k("pendiente"));
         estado(pendiente() ? "pendiente" : "ok");
       } catch (e) {
-        if (gen === S.gen) errorSync(e);
+        if (gen === S.gen) { ls.set(k("pendiente"), "1"); errorSync(e); }
       }
     })();
     try { await subiendo; } finally {
@@ -192,197 +244,87 @@
     }
   }
 
-  function mensaje() {
-    var r = S.s.representante;
-    return "Agora: cambios de " + (r ? r.nombre : S.s.nombre);
-  }
-
-  async function escribirMezclando() {
-    var ruta = G().documento(S.s.usuario);
-    for (var intento = 0; ; intento++) {
-      var texto = JSON.stringify(await WA.Cripto.cifrar(S.ctx.doc(), S.ctx.llave()));
-      try {
-        S.sha = await G().escribir(S.token, ruta, texto, S.sha, mensaje());
-        ls.set(k("sha"), S.sha);
-        return;
-      } catch (e) {
-        // Otro miembro de la junta guardó antes: se trae lo suyo, se mezcla y se reintenta
-        if (e.code !== "CONFLICT" || intento >= 3) throw e;
-        await traer();
-      }
-    }
-  }
-
-  /** Los adjuntos pendientes: subir los nuevos y borrar los quitados. */
-  async function subirAdjuntos() {
-    var l = listaAdjuntos(), llave = S.ctx.llave();
-    while (l.subir.length) {
-      var id = l.subir[0], r = await WA.Boveda.leerArchivo(id);
-      if (r) {
-        var texto = JSON.stringify({ v: 1, sal: salDe(llave), iter: llave.iter, iv: WA.Cripto.aBase64(r.iv), ct: WA.Cripto.aBase64(r.ct) });
-        try {
-          await G().escribir(S.token, G().adjunto(id), texto, null, "Agora: adjunto");
-        } catch (e) {
-          if (e.code !== "CONFLICT") throw e;
-          // Ya estaba (se sustituyó el archivo): con su sha
-          var ya = await G().leer(S.token, G().adjunto(id));
-          await G().escribir(S.token, G().adjunto(id), texto, ya && ya.sha, "Agora: adjunto");
-        }
-      }
-      l = listaAdjuntos();
-      l.subir = l.subir.filter(function (x) { return x !== id; });
-      ponerLista(l);
-    }
-    while (l.borrar.length) {
-      var b = l.borrar[0];
-      await G().borrar(S.token, G().adjunto(b), "Agora: quitar adjunto");
-      l = listaAdjuntos();
-      l.borrar = l.borrar.filter(function (x) { return x !== b; });
-      ponerLista(l);
-    }
-  }
-
-  // ── Traer ───────────────────────────────────────────────────────────────
-  /** Lo que haya en GitHub se mezcla con lo de aquí. */
-  async function traer() {
-    var res = await G().leer(S.token, G().documento(S.s.usuario));
-    if (!res) { S.sha = null; ls.del(k("sha")); return; }
-    if (res.sha === S.sha) return;
-    var remoto = await abrir(JSON.parse(res.texto));
-    var actual = S.ctx.doc();
-    var mezcla = S.virgen ? WA.Mezcla.mezclar(null, remoto) : WA.Mezcla.mezclar(actual, remoto);
-    var quitados = WA.Mezcla.borradosNuevos(actual, remoto);
-    S.sha = res.sha;
-    ls.set(k("sha"), res.sha);
-    S.virgen = false;
-    if (!igual(mezcla, actual)) await S.ctx.reemplazar(mezcla);
-    // Los adjuntos que otro quitó, fuera también de aquí
-    for (var i = 0; i < quitados.length; i++) await WA.Boveda.borrarArchivo(quitados[i]).catch(function () {});
-  }
-  function igual(a, b) {
-    return ["asociacion", "config", "borrados"].concat(WA.Esquema.COLECCIONES).every(function (c) {
-      return JSON.stringify(a[c]) === JSON.stringify(b[c]);
-    });
-  }
-
-  /** El llavero de la cuenta, al lado de los datos: SweetSuite lo pone de acuerdo con el de aquí. */
-  async function llavero() {
-    if (!WA.Suite || !WA.Suite.reconciliar) return;
-    await WA.Suite.reconciliar("agora", {
-      leer: function (r) { return G().leer(S.token, r); },
-      escribir: function (r, texto, sha, m) { return G().escribir(S.token, r, texto, sha, m); },
-    });
-  }
-
   var ultimaSync = 0;
   async function sincronizar(o) {
-    if (!S.ctx || !S.token) return;
+    if (!S.ctx || !lectura()) return;
     if (!(o && o.forzar) && Date.now() - ultimaSync < 20000) return;
     if (!navigator.onLine) return estado("pendiente");
     ultimaSync = Date.now();
     var gen = S.gen;
     try {
       estado("subiendo");
-      await llavero();
-      if (gen !== S.gen) return;   // las claves cambiaron y la sesión volvió a entrar
+      await traerAccesos();
+      if (gen !== S.gen) return;
       await traer();
       if (gen !== S.gen) return;
-      if (pendiente()) await subir();
+      if (pendiente() || hayQueRecifrar()) await subir();
       else estado("ok");
-      resumen();
     } catch (e) {
       if (gen === S.gen) errorSync(e);
     }
   }
 
-  // ── Adjuntos de otros: se bajan al abrirlos ─────────────────────────────
+  // ── Adjuntos de otros: se bajan al abrirlos ───────────────────────────────
   async function descargarAdjunto(id) {
-    if (!S.token) return null;
-    var res = await G().leer(S.token, G().adjunto(id));
+    var comp = compartimentoDe(id);
+    if (!lectura() || !comp || !S.p.llaves[comp]) return null;
+    var res = await G().leer(lectura(), comp, G().adjunto(id));
     if (!res) return null;
-    var b = JSON.parse(res.texto);
-    var bytes = await conLlave(b.sal, b.iter, function (l) {
-      return WA.Cripto.descifrarBytes({ iv: WA.Cripto.desdeBase64(b.iv), ct: WA.Cripto.desdeBase64(b.ct) }, l);
-    });
-    // Queda en este dispositivo, cifrado con su llave
-    await WA.Boveda.escribirArchivo(id, await WA.Cripto.cifrarBytes(bytes, S.ctx.llave()));
+    var bytes = await WA.Llaves.descifrarBytes(JSON.parse(res.texto), S.p.llaves[comp]);
+    await WA.Boveda.escribirArchivo(id, await WA.Cripto.cifrarBytes(bytes, { clave: S.ctx.clave }));
     return bytes;
   }
   function adjuntoNuevo(id) {
     var l = listaAdjuntos();
     if (l.subir.indexOf(id) < 0) l.subir.push(id);
-    l.borrar = l.borrar.filter(function (x) { return x !== id; });
+    l.borrar = l.borrar.filter(function (x) { return x.id !== id; });
     ponerLista(l);
   }
-  function adjuntoBorrado(id) {
+  function adjuntoBorrado(id, ficha) {
     var l = listaAdjuntos();
     l.subir = l.subir.filter(function (x) { return x !== id; });
-    if (l.borrar.indexOf(id) < 0) l.borrar.push(id);
+    var comp = ficha ? C().deDocumento(ficha) : compartimentoDe(id);
+    if (comp && !l.borrar.some(function (x) { return x.id === id; })) l.borrar.push({ id: id, comp: comp });
     ponerLista(l);
   }
 
-  // ── Entrar, salir y el token ────────────────────────────────────────────
+  // ── Entrar y salir ────────────────────────────────────────────────────────
   /**
-   * Entrar: la sesión ya ha abierto lo de este dispositivo. Con token, se trae
-   * lo de GitHub y se mezcla; sin él, todo se queda aquí hasta que se pegue.
+   * Entrar: la sesión ya ha abierto lo de este dispositivo. Se trae lo de
+   * GitHub y se mezcla. p = { usuario, nombre, lee, escribe, llaves, tokens }.
    */
-  /** Antes de abrir nada: de quién es (para pintar el estado y el archivo desde el principio). */
-  function preparar(s) {
+  async function entrar(p, ctx, o) {
     S.gen++;
     clearTimeout(tSubida);
-    S.s = s;
-    S.ctx = null;
-    S.token = null;
-    S.estado = "local";
-  }
-  async function entrar(s, ctx, o) {
-    if (S.s !== s) preparar(s);
+    S.p = p;
     S.ctx = ctx;
-    S.llaves = {};
-    S.llaves[salDe(ctx.llave())] = ctx.llave();
     S.virgen = !!(o && o.nuevo);
-    S.sha = ls.get(k("sha"));
-    S.token = await leerToken();
-    await guardarToken();   // si la llave de aquí ha cambiado, con la nueva
+    S.sha = leerJSON("sha", {});
+    S.subido = leerJSON("subido", {});
+    S.llaveRemota = leerJSON("llaveRemota", {});
+    S.shaAccesos = (o && o.shaAccesos) || null;
     ultimaSync = 0;
-    resumen();
-    if (!S.token) estado("local");
+    if (!lectura()) estado("local");
     else sincronizar({ forzar: true });
   }
-
-  /** Al bloquear: fuera de la memoria el token y lo demás. */
+  /** La Administración cambió algo: llaves y tokens nuevos, sin salir. */
+  function actualizar(p) {
+    S.p = p;
+    if (pendiente() || hayQueRecifrar()) programarSubida(500);
+  }
   function salir() {
     S.gen++;
     clearTimeout(tSubida);
-    clearTimeout(tResumen);
-    S.ctx = null; S.token = null; S.llaves = {};
-  }
-
-  /** El token se pega en Ajustes, no al entrar. Lo de aquí se sube nada más conectar. */
-  async function cambiarToken(token) {
-    token = String(token || "").trim();
-    if (!token) throw fallo("Pega el token", "SIN_TOKEN");
-    await G().acceso(token);
-    S.token = token;
-    ls.set(k("pendiente"), "1");
-    await guardarToken();
-    await sincronizar({ forzar: true });
-    if (pendiente()) await subir();
+    S.ctx = null; S.p = null;
   }
 
   function ponerAutoguardado(v) {
-    if (v) ls.del(kRep("auto")); else ls.set(kRep("auto"), "0");
+    if (v) ls.del(k("auto")); else ls.set(k("auto"), "0");
     if (v && pendiente()) subir();
   }
-
-  /** ⌘S, el botón Guardar y volver a SweetSuite: subir ya lo pendiente. */
   async function subirAhora() {
-    if (S.token && pendiente()) await subir();
+    if (lectura() && pendiente()) await subir();
     return S.estado;
-  }
-  async function guardarAlSalir() {
-    if (S.token && pendiente() && navigator.onLine) await subir();
-    return { estado: PARA_SUITE[S.estado] || "", texto: S.token ? textoEstado() : "guardado en este dispositivo" };
   }
 
   raiz.addEventListener("online", function () { if (S.ctx) sincronizar({ forzar: true }); });
@@ -395,13 +337,17 @@
   WA.Nube = {
     get estado() { return S.estado; },
     get error() { return S.error; },
-    get token() { return !!S.token; },
-    /** Dónde se guarda: «Agora-Data/abies-agora.enc». */
-    get archivo() { return S.s ? G().REPO.repo + "/" + G().documento(S.s.usuario) : ""; },
-    preparar: preparar, entrar: entrar, salir: salir, cambio: cambio, sincronizar: sincronizar, subir: subir, subirAhora: subirAhora,
-    guardarAlSalir: guardarAlSalir, pendiente: pendiente, cambiarToken: cambiarToken, textoEstado: textoEstado,
-    autoguardado: autoguardado, ponerAutoguardado: ponerAutoguardado,
-    descargarAdjunto: descargarAdjunto, adjuntoNuevo: adjuntoNuevo, adjuntoBorrado: adjuntoBorrado,
-    lineasResumen: lineasResumen,
+    get token() { return !!lectura(); },
+    /** Qué se lee y qué se escribe, para Ajustes › Sincronización. */
+    compartimentos: function () {
+      var lee = seLee(), esc = seEscribe();
+      return WA.Compartimentos.IDS.map(function (c) {
+        return { id: c, nombre: WA.Compartimentos.nombre(c), repo: G().nombre(c), lee: lee.indexOf(c) >= 0, escribe: esc.indexOf(c) >= 0,
+          quiereEscribir: !!(S.p && S.p.escribe.indexOf(c) >= 0) };
+      });
+    },
+    entrar: entrar, actualizar: actualizar, salir: salir, cambio: cambio, sincronizar: sincronizar, subir: subir, subirAhora: subirAhora,
+    pendiente: pendiente, textoEstado: textoEstado, autoguardado: autoguardado, ponerAutoguardado: ponerAutoguardado,
+    descargarAdjunto: descargarAdjunto, adjuntoNuevo: adjuntoNuevo, adjuntoBorrado: adjuntoBorrado, huella: huella,
   };
 })(typeof self !== "undefined" ? self : this);

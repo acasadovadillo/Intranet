@@ -327,8 +327,16 @@ test("migración v10 → v11: aparecen las solicitudes de admisión, vacías", (
   const v10 = Esquema.migrar({ app: "webkit_asociaciones", esquema: 1, asociacion: {}, junta: [] });
   delete v10.solicitudes; v10.esquema = 10;
   const doc = Esquema.migrar(v10);
-  assert.equal(doc.esquema, 11);
+  assert.equal(doc.esquema, Esquema.VERSION);
   assert.deepEqual(doc.solicitudes, []);
+});
+
+test("migración v11 → v12: aparecen los avisos, vacíos", () => {
+  const v11 = Esquema.migrar({ app: "webkit_asociaciones", esquema: 1, asociacion: {}, junta: [] });
+  delete v11.avisos; v11.esquema = 11;
+  const doc = Esquema.migrar(v11);
+  assert.equal(doc.esquema, 12);
+  assert.deepEqual(doc.avisos, []);
 });
 
 test("repositorio con usuario: firma cada cambio, lo apunta en el registro y respeta los permisos", async () => {

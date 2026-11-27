@@ -1,126 +1,81 @@
-# Agora
+# Intranet ABIES
 
-La gestión de la asociación **ABIES**: socios, admisiones y cuotas, actividades, actas, obligaciones, documentos e informes. El dinero (tesorería, facturas, IVA, presupuestos y subvenciones) se lleva en **Solvento** desde que Tesorería lo lleva allí (ver «El dinero, a Solvento»). Antes se llamaba «ABIES · Gestión» (repositorio `webkit_asociaciones`); su plan dentro de SweetSuite está en `AGORA.md`, en la carpeta de apps.
+La intranet de la **Asociación de Biodiversidad e Investigación Española (ABIES)**: socios, admisiones y cuotas, tesorería, actividades, actas, obligaciones, documentos, informes y avisos. Cada persona ve **solo lo que le toca**, y GitHub solo guarda datos cifrados.
 
-| Inicio | Socios | Actividades | Móvil (tema oscuro) |
-|---|---|---|---|
-| ![Inicio](docs/capturas/inicio.jpg) | ![Socios](docs/capturas/socios.jpg) | ![Actividades](docs/capturas/actividades.jpg) | ![Móvil](docs/capturas/movil-oscuro.jpg) |
+Está hecha a partir de **Agora**, la app de ABIES que vivía dentro de SweetSuite. Este repositorio conserva su historial. El plan completo y las decisiones están en [docs/00_Requisitos_y_propuesta_intranet.md](docs/00_Requisitos_y_propuesta_intranet.md).
 
-*(Capturas de la versión anterior, con datos inventados.)*
+## Cómo funciona
 
-## Dentro de SweetSuite
+- **Sin servidor y gratis.** Es una página estática (GitHub Pages) que guarda los datos en repositorios privados de la organización de GitHub de ABIES.
+- **Cuentas:** la junta directiva y los coordinadores de departamento. Cada persona tiene usuario y contraseña. **Nadie necesita una cuenta de GitHub.**
+- **Compartimentos.** Los datos se parten en cinco trozos, y cada uno va a su repositorio, cifrado con su propia llave (AES-256-GCM):
 
-Agora vive dentro de **SweetSuite** y solo la tiene la cuenta de empresa **ABIES** (`cuentas.json`):
+  | Compartimento | Qué lleva | Repositorio |
+  |---|---|---|
+  | Común | Asociación, configuración, junta y avisos | `datos-comun` |
+  | Socios | Socios, cuotas, remesas y solicitudes de alta | `datos-socios` |
+  | Tesorería | Movimientos, facturas, anticipos, presupuestos y subvenciones | `datos-tesoreria` |
+  | Actividades | Actividades con sus inscripciones | `datos-actividades` |
+  | Gobierno | Actas, convocatorias, obligaciones y documentos | `datos-gobierno` |
 
-- **Se entra por SweetSuite**, con las dos llaves de la empresa: ABIES y su contraseña, y el representante y la suya. SweetSuite le da a Agora su secreto, quién entra y su **cargo**. También se abre **suelta**, desde su carpeta (ver abajo).
-- **El cargo lo pone la Administración de SweetSuite**: al editar ABIES, junto a cada representante. Se guarda en `cuentas.json` (`"cargos": { "alberto": "Presidencia" }`) y cuenta desde la siguiente vez que entra. Todos ven todo y cada cargo modifica lo suyo:
-  - Tesorería y vicetesorería: cuotas (y, hasta llevar el dinero a Solvento, tesorería, facturas, IVA y presupuestos).
-  - Secretaría: asociación, socios y admisiones, actas, obligaciones, documentos y textos de la memoria.
-  - Vocalía: actividades.
-  - Presidencia y vicepresidencia: todo. Presidencia, además, hace lo que hacía la cuenta de administración.
-  - Coordinación, o sin cargo: solo ver.
-- **Los permisos los hace cumplir la app, no el cifrado:** quien tiene la cuenta de ABIES podría leerlo todo.
-- **Registro de cambios:** cada cambio queda firmado («Alberto · Presidencia») en **Actividad** y en cada ficha.
-- El bloqueo por inactividad, la contraseña, la clave de recuperación, Bloquear y Cerrar sesión son los de SweetSuite. El tema es el de SweetSuite; el color de acento, de cada uno.
+- **Leer = tener la llave.** La llave de cada compartimento va envuelta para la clave pública de cada persona que puede leerlo (ECDH P-256). Sin llave no se lee, se tenga lo que se tenga. Lo hace cumplir el cifrado, no la app.
+- **Escribir = tener el token.** Cada repositorio tiene un token *fine-grained* de la cuenta de servicio de ABIES. Los tokens van cifrados dentro de `accesos.json`, solo para quien puede escribir en cada repositorio. Sin token, GitHub no deja escribir.
+- **Dentro de un compartimento**, qué sección edita cada papel lo hace cumplir la app ([src/js/logica/permisos.js](src/js/logica/permisos.js)). Por ejemplo, Tesorería cobra cuotas pero no edita las fichas de socios. Cada cambio queda firmado en el registro y en el historial de git.
+- **Papeles.** Presidencia, Vicepresidencia, Secretaría, Tesorería, Vicetesorería, Vocalía y Coordinación de un departamento. Los papeles se suman. La matriz de permisos está en la §4 del documento de la propuesta.
+- **Administración** (normalmente Presidencia): da de alta y de baja, cambia papeles y reparte llaves y tokens. Es la única que escribe en `datos-llaves/accesos.json`.
 
-## Dónde están los datos
+### Altas, bajas y recuperación
 
-Siempre cifrados (AES-256-GCM, PBKDF2-SHA256) con el secreto de Agora de la cuenta, en dos sitios:
+- **Alta:** en *Personas › Dar de alta* sale un **enlace** (caduca en 14 días) y un **PIN** de 6 cifras. Se mandan por canales distintos. Con los dos, la persona pone su contraseña y entra.
+- **Otro dispositivo:** en *Ajustes › Mi cuenta › Otro dispositivo* sale un enlace para entrar con la misma contraseña.
+- **Contraseña olvidada:** la Administración da un enlace nuevo. Los datos no se pierden.
+- **Baja, o pérdida de un papel:** las llaves que tenía esa persona **rotan**. La llave nueva lleva dentro las de antes, y los datos se vuelven a cifrar solos. Los tokens que tenía quedan marcados para cambiarlos en GitHub.
+- **Clave de recuperación de la asociación:** sale una sola vez, al crear la intranet. Abre todo si nadie de la Administración puede entrar. Guardadla fuera de la intranet.
 
-1. **En este dispositivo** (IndexedDB), en cuanto cambia algo.
-2. **En GitHub**, en el repositorio privado `Agora-Data`, unos segundos después (autoguardado, encendido de serie), con Guardar o ⌘S, o al volver a SweetSuite:
-   - `abies-agora.enc`: el documento;
-   - `adjuntos/<id>.enc`: cada adjunto, aparte (se baja la primera vez que alguien lo abre);
-   - `abies.llavero.json`: el llavero de la cuenta, que lleva SweetSuite.
+### Lo que queda en cada dispositivo
 
-**Cada representante usa su token** (`ABIES-Nombre-Agora`, fine-grained, solo `Agora-Data`, *Contents: Read and write*), que se pega en Ajustes › Sincronización y se guarda cifrado en su dispositivo.
+El llavero de la persona (que no se abre sin su contraseña), el token de lectura cifrado, una copia de `accesos.json` y los datos que puede leer, cifrados en IndexedDB. Las llaves abiertas solo viven en memoria. La sesión se bloquea tras 15 minutos sin uso.
 
-**Varios a la vez:** si otro miembro de la junta guardó entre medias, se trae lo suyo y se **mezcla registro a registro** (`src/js/datos/mezcla.js`): en cada socio, cuota o factura gana el cambio más reciente; lo borrado deja marca para que no vuelva; la asociación y la configuración se mezclan campo a campo. Así nadie pisa a nadie.
-
-El estado se ve en el pie de la barra lateral («Sincronizado», «Sin subir»…; pulsándolo se sube lo pendiente) y en la tarjeta de Agora del inicio de SweetSuite, con su resumen: socios activos, cuotas pendientes y próxima actividad.
-
-## Novedades en SweetSuite
-
-- **Remesas SEPA:** en Cuotas, «Fichero SEPA para el banco…» hace el XML (pain.008) para cobrar las cuotas domiciliadas. Hace falta el identificador de acreedor SEPA de la asociación (en Asociación) y, de cada socio, su IBAN y su mandato (referencia y fecha). Al emitir las cuotas se puede prorratear a quien entra a mitad de periodo.
-- **Facturas rectificativas:** una factura emitida no se toca; se corrige con una rectificativa (serie R), que dice cuál corrige y por qué.
-- **Convocatorias:** en Actas › Convocatorias, con orden del día, carta para imprimir, correo (desde tu correo), evento para el calendario y, celebrada la reunión, su acta.
-- **Adjuntos:** varios a la vez, arrastrándolos, y vista previa sin descargarlos.
-
-Formato SEPA, plazos de cobro, requisitos de las rectificativas y forma de convocar: verificar con el banco, con asesoría y con los estatutos.
-
-## El dinero, a Solvento
-
-Desde la fase 3 de `TESORERIA.md` (en la carpeta de apps), el dinero de la asociación se lleva en **Solvento**, que solo ve Tesorería.
-
-En **Ajustes › Seguridad › Llevar el dinero a Solvento** (solo quien también tiene Solvento), Agora prepara un paquete (`src/js/logica/traspaso.js`) y SweetSuite se lo lleva a Solvento en memoria. El paquete lleva:
-- las cuentas, con su saldo inicial como ajuste;
-- los movimientos, y las cuotas e inscripciones cobradas sin movimiento propio;
-- los anticipos y reembolsos, como préstamos entre personas;
-- las facturas;
-- los proyectos y subvenciones, cada uno con su centro de coste.
-
-Solvento enseña lo que va a traer antes de guardarlo. No repite nada si se lleva dos veces y avisa a Agora, que lo apunta (`config.dineroEnSolvento`).
-
-Desde ese momento (fase 5), Agora quita del menú Tesorería, Facturas, IVA y Presupuestos, e Inicio, Obligaciones e Informes dejan de enseñar el dinero. Los datos no se borran: siguen guardados en Agora, sin verse.
-
-Desde entonces (fase 4, `src/js/datos/cobros.js`), cada cuota o inscripción cobrada es un ingreso en Solvento:
-- tras cada cambio, Agora manda la lista entera de esos ingresos;
-- Solvento la deja igual: descobrar una cuota quita su ingreso;
-- si Solvento no está abierto, SweetSuite lo abre por detrás;
-- si no se puede en ese momento, queda pendiente.
-
-Cobrar o descobrar necesita tener Solvento, es decir, ser Tesorería. Si quien cobra aún no ha pegado su token de Solvento, Solvento está en modo lectura: el ingreso se queda esperando, Agora lo avisa y se apunta al pegar el token (o cuando entra otra persona de Tesorería).
-
-## Admisiones
-
-En **Socios › Admisiones** (`src/js/logica/admisiones.js`) se apunta quién pide hacerse socio. La junta decide: **Admitir** le da de alta con el número siguiente y la fecha del acuerdo como fecha de alta, y enlaza la solicitud con su ficha; **No admitir** guarda la fecha, el motivo y quién lo acordó, y se puede reabrir o borrar. Avisa si quien lo pide ya es socio o ya lo pidió. El procedimiento lo fijan los estatutos.
-
-## Traer los datos de antes
-
-En **Ajustes › Seguridad › Traer una copia de antes** (solo Presidencia), el archivo `.json` que descargabas en «ABIES · Gestión». Se abre con lo que pedía entonces (nombre, cargo y las dos contraseñas, o la contraseña de una copia antigua) y se junta con lo que ya haya: no se borra nada, y en la asociación y la configuración manda la copia. Basta con hacerlo una vez: llega al resto de la junta por GitHub.
-
-## Limitaciones (léelas)
-
-- **No es asesoramiento legal ni fiscal.** Donde la aplicación toca normativa (Ley Orgánica 1/2002 de asociaciones, RGPD, obligaciones contables y fiscales), lo hace de forma orientativa. Verifica siempre con una asesoría.
-- **Calendario de obligaciones:** fechas orientativas, editables; verificad con la asesoría qué os afecta.
-- **Tesorería por criterio de caja** (el dinero cuenta cuando entra o sale, con el IVA incluido). Las cuentas anuales formales pueden necesitar otro criterio.
-- **Las cuentas del ejercicio son un informe para la asamblea, no las cuentas anuales oficiales.** La agrupación en el modelo de entidades sin fines lucrativos es una aproximación orientativa.
-- **La ayuda del IVA es orientativa.** Suma lo que hay en las facturas; no calcula la prorrata ni presenta nada.
-- **Extractos del banco:** se leen CSV y Excel moderno (.xlsx). Los .xls antiguos hay que guardarlos antes como .xlsx o .csv.
-- **Documentos adjuntos:** máximo 10 MB por archivo (configurable). Necesitan IndexedDB.
-- **Dos cambios al mismo registro a la vez:** se queda el más reciente (el otro sigue en el registro de cambios, pero no se fusionan campo a campo dentro de un socio o una factura).
-
-## Privacidad y RGPD
-
-La asociación es responsable de los datos de sus socios. En **Ajustes → Privacidad** hay una lista de buenas prácticas: quién accede, contraseñas, copias y conservación de datos.
-
-## Suelta
-
-Abrir su carpeta, `apps/agora/` (en la web, <https://acasadovadillo.github.io/SweetSuite/apps/agora/>), lleva a SweetSuite con `?app=agora`: la entrada sale con el logo, el nombre y el color de Agora, y al entrar se abre solo Agora, sin el inicio ni las demás apps. La cuenta, la contraseña y los datos son los mismos. «Tu cuenta», en su menú, abre la contraseña y la clave de recuperación. Se puede instalar sola en el móvil (`manifest.json`).
-
-## Estructura
-
-```
-index.html      la página (SweetSuite la abre en un marco)
-manifest.json   para instalarla suelta
-img/            el icono (la hoja de ABIES)
-src/css/        estilos
-src/js/         nucleo/ (interfaz, cifrado, fechas…), logica/ (socios, cuotas, SEPA…),
-                datos/ (esquema, mezcla, GitHub…), modulos/ (cada sección)
-tests/          las pruebas de la lógica (node --test)
-docs/           capturas
-```
-
-## Para desarrollar
-
-Se prueba con el servidor de desarrollo de SweetSuite (`tools/dev/servidor.py`, en la raíz), entrando como la empresa ABIES. Las pruebas de la lógica solo necesitan [Node.js](https://nodejs.org) 20 o posterior:
+## Desarrollo
 
 ```bash
-npm test   # dinero, fechas, NIF/IBAN, cifrado, copias, socios, cuotas, tesorería…
+python3 tools/dev/servidor.py --reiniciar
 ```
 
-Cómo está organizado el código: ver [CONTEXT.md](CONTEXT.md) (escrito antes de entrar en SweetSuite).
+Abre <http://localhost:4600>. Nada sale del ordenador: el servidor hace de GitHub (carpeta `dev-data/`, que git ignora) y respeta los permisos de cada token:
+
+| Token | Qué puede |
+|---|---|
+| `dev` | leer y escribir en todo |
+| `dev-lectura` | solo leer |
+| `dev-<id>` (p. ej. `dev-socios`) | leer y escribir solo en ese repositorio |
+| `malo` | nada (401) |
+
+La primera vez: *Más opciones › Crear la intranet*. Los tokens de prueba ya vienen puestos. También está *Ver la demostración*, con datos inventados y un papel a elegir.
+
+```bash
+npm test   # llaves, compartimentos, administración, permisos, avisos y toda la lógica de Agora
+```
+
+## Antes de usarla de verdad
+
+1. Crear la organización de GitHub de ABIES, con **dos propietarios**, y la cuenta de servicio.
+2. Crear los repositorios privados `datos-llaves`, `datos-comun`, `datos-socios`, `datos-tesoreria`, `datos-actividades` y `datos-gobierno`, y los tokens.
+3. Poner el nombre de la organización en [src/js/entorno.js](src/js/entorno.js) (`ORGANIZACION`) y publicar este repositorio con GitHub Pages.
+4. Crear la intranet, guardar la clave de recuperación y **traer los datos de Agora** (*Ajustes › Seguridad › Traer una copia*, con la copia sin cifrar que descarga Presidencia en Agora).
+
+## Pendiente (siguientes fases)
+
+- **Fase 2:** el «cartero» (Google Apps Script). Pasa cada respuesta del formulario de socios al buzón cifrado y manda los avisos por correo. Después, las solicitudes con doble visto bueno de Secretaría y Tesorería.
+- **Fase 3:** el buzón de facturas y traer el dinero que ahora está en Solvento.
+- **Más adelante:** firmas criptográficas de cada cambio (hoy, la firma es el nombre en el registro y el historial de git) y actividades por departamento.
+
+## Limitaciones
+
+- **No es asesoramiento legal ni fiscal.** Lo que toca normativa (asociaciones, RGPD, contabilidad, IVA) es orientativo: verificad con una asesoría.
+- Dentro de un compartimento, quién edita qué lo aplica la app, no el servidor.
+- Si dos personas cambian el mismo registro a la vez, se queda el cambio más reciente.
 
 ## Licencia
 
-**Software privativo. Todos los derechos reservados.** Ver [LICENSE](LICENSE).
+**Software privativo de Alberto Casado Vadillo. Todos los derechos reservados.** ABIES lo usa con licencia. Los datos son de ABIES. Ver [LICENSE](LICENSE).

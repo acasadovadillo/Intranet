@@ -39,6 +39,7 @@
  *            · v9 «borrados» y meta.cambios, para mezclar las versiones de cada miembro de la junta (ver datos/mezcla.js)
  *            · v10 convocatorias de asambleas y reuniones (ver logica/convocatorias.js).
  *            · v11 solicitudes de admisión de socios (ver logica/admisiones.js).
+ *            · v12 avisos de la intranet (ver logica/avisos.js).
  */
 (function (raiz, fabrica) {
   var Direccion = typeof require === "function" ? require("../nucleo/direccion.js") : raiz.WA.Direccion;
@@ -53,10 +54,10 @@
   // El identificador del documento no cambia con el nombre (Agora): así se
   // siguen abriendo los datos y las copias de antes.
   var APP = "webkit_asociaciones";
-  var VERSION = 11;
+  var VERSION = 12;
 
   /** Las colecciones (listas de registros) que existen en esta versión. */
-  var COLECCIONES = ["junta", "socios", "cuotas", "remesas", "movimientos", "facturas", "anticipos", "proyectos", "actividades", "actas", "obligaciones", "documentos", "registro", "convocatorias", "solicitudes"];
+  var COLECCIONES = ["junta", "socios", "cuotas", "remesas", "movimientos", "facturas", "anticipos", "proyectos", "actividades", "actas", "obligaciones", "documentos", "registro", "convocatorias", "solicitudes", "avisos"];
 
   /** Cargos habituales de una junta directiva. Los estatutos de cada asociación
    *  pueden llamarlos de otra forma: por eso existe «Otro». */
@@ -133,6 +134,12 @@
    * así una importación incompleta se rellena en vez de romperse).
    */
   var MIGRACIONES = {
+    // 11 → 12: los avisos de la intranet (quién tiene algo pendiente).
+    11: function (doc) {
+      if (!Array.isArray(doc.avisos)) doc.avisos = [];
+      doc.esquema = 12;
+      return doc;
+    },
     // 0 → 1: rellena lo que falte con la forma que tenía la versión 1.
     0: function (doc) {
       var base = documentoVacio();

@@ -1,5 +1,5 @@
 /*
- * Agora — Módulo «Ajustes»: mi cuenta, apariencia, sincronización, seguridad y privacidad.
+ * Intranet ABIES — Módulo «Ajustes»: mi cuenta, apariencia, sincronización, seguridad y privacidad.
  *
  * Con la estructura de los Ajustes de Ironrack y Solvento: la lista de
  * secciones a la izquierda y la tarjeta de la elegida a la derecha, en filas.
@@ -11,10 +11,10 @@
   // Las secciones de Ajustes, como en Ironrack y Solvento: una lista a la
   // izquierda y, a la derecha, la tarjeta de la elegida (#/ajustes/apariencia).
   var SECCIONES = [
-    { id: "cuenta", titulo: "Mi cuenta", sub: "Con quién has entrado y qué puedes modificar." },
+    { id: "cuenta", titulo: "Mi cuenta", sub: "Con quién has entrado, qué puedes ver y modificar, y tu contraseña." },
     { id: "apariencia", titulo: "Apariencia", sub: "El tema de este ordenador y tu color de acento." },
-    { id: "sincronizacion", titulo: "Sincronización", sub: "La copia cifrada de la asociación en GitHub, la que comparte la junta." },
-    { id: "seguridad", titulo: "Seguridad", sub: "Tu cuenta de SweetSuite y los datos de la app de antes." },
+    { id: "sincronizacion", titulo: "Sincronización", sub: "Los datos cifrados de la asociación en GitHub, partidos por compartimentos." },
+    { id: "seguridad", titulo: "Seguridad", sub: "Bloquear, este dispositivo y traer datos de antes." },
     { id: "privacidad", titulo: "Privacidad", sub: "Dónde están los datos y buenas prácticas con los de los socios." },
     { id: "acerca", titulo: "Acerca de", sub: "La versión y la autoría de la aplicación." },
   ];
@@ -26,13 +26,56 @@
   }
 
   function cuenta(u) {
-    var edita = !u ? "" : u.rol === "admin" || u.permisos.length === WA.Permisos.IDS.length ? "Todas las secciones"
-      : u.permisos.length ? u.permisos.map(WA.Permisos.nombreSeccion).join(", ") : "Ninguna (solo ver)";
-    return (u ? '<div class="filas">' +
-      fila(esc(u.nombre), esc(u.cargo), '<span class="avatar" aria-hidden="true" style="width:28px;height:28px;font-size:11px">' + esc(WA.App.iniciales(u.nombre)) + "</span>") +
-      fila("Puedes modificar", esc(edita) + ". El resto lo ves sin cambiarlo.", "", "apilar") +
-      fila("Tu cargo", "Lo pone la Administración de SweetSuite. Si cambia, pídeselo.", "", "apilar") +
-      "</div>" : "");
+    if (!u) return "";
+    var demo = WA.Sesion.modo === "demostración";
+    var nombres = function (l) { return l.map(WA.Compartimentos.nombre).join(", "); };
+    return '<div class="filas">' +
+      fila(esc(u.nombre), esc(u.cargo) + (u.admin ? " · Administración" : ""), '<span class="avatar" aria-hidden="true" style="width:28px;height:28px;font-size:11px">' + esc(WA.App.iniciales(u.nombre)) + "</span>") +
+      fila("Puedes leer", esc(nombres(u.lee)) + ". Lo demás no llega a este dispositivo: no tienes su llave.", "", "apilar") +
+      fila("Puedes modificar", esc(u.permisos.length ? u.permisos.map(WA.Permisos.nombreSeccion).join(", ") : "Nada: solo ves") + ". Avisos y tus ajustes, siempre.", "", "apilar") +
+      fila("Tus papeles", "Los pone la Administración. Si cambian, pídeselo.", "", "apilar") +
+      (demo ? "" :
+        fila("Contraseña", "Abre tu llavero. Si la olvidas, la Administración te da un enlace nuevo.", '<button type="button" class="btn btn-secundario" id="a-contrasena">Cambiar</button>') +
+        fila("Otro dispositivo", "Un enlace para entrar desde otro ordenador o el móvil con tu contraseña.", '<button type="button" class="btn btn-secundario" id="a-dispositivo">Crear enlace</button>')) +
+      "</div>";
+  }
+
+  async function cambiarContrasena() {
+    var d = null;
+    await UI.dialogo({
+      titulo: "Cambiar la contraseña",
+      contenido: '<form class="formulario" novalidate>' +
+        UI.campo({ nombre: "actual", etiqueta: "Contraseña actual", tipo: "password", requerido: true, atributos: 'autocomplete="current-password"' }) +
+        UI.campo({ nombre: "nueva", etiqueta: "Contraseña nueva", tipo: "password", requerido: true, ayuda: "Al menos 10 caracteres.", atributos: 'autocomplete="new-password"' }) +
+        UI.campo({ nombre: "repite", etiqueta: "Repítela", tipo: "password", requerido: true, atributos: 'autocomplete="new-password"' }) + "</form>",
+      botones: [{ texto: "Cancelar", valor: "cancelar" }, { texto: "Cambiar", valor: "enviar", estilo: "btn-primario" }],
+      alAbrir: function (x) { d = x; },
+      validar: function (form) {
+        var v = UI.leerFormulario(form);
+        UI.marcarError(form, "repite", v.nueva === v.repite ? "" : "No coincide.");
+        if (v.nueva !== v.repite) return false;
+        var btn = d.querySelector('[data-valor="enviar"]');
+        btn.disabled = true;
+        WA.Sesion.cambiarMiContrasena(v.actual, v.nueva).then(function () {
+          UI.aviso("Contraseña cambiada.");
+          d.querySelector('.dialogo-botones [data-valor="cancelar"]').click();
+        }).catch(function (e) {
+          UI.marcarError(form, e.codigo === "CONTRASENA" ? "actual" : "nueva", e.message);
+          btn.disabled = false;
+        });
+        return false;
+      },
+    });
+  }
+
+  function enlaceDispositivo() {
+    var enlace = WA.Sesion.enlaceDispositivo();
+    UI.dialogo({
+      titulo: "Abrir en otro dispositivo",
+      contenido: "<p>Abre este enlace en el otro dispositivo y entra con tu contraseña. Es solo tuyo: sin tu contraseña no abre nada, pero no lo compartas.</p>" +
+        '<textarea class="enlace-alta" rows="3" readonly aria-label="Enlace">' + esc(enlace) + "</textarea>",
+      botones: [{ texto: "Copiar", valor: "copiar" }, { texto: "Hecho", valor: "ok", estilo: "btn-primario" }],
+    }).then(function (r) { if (r.valor === "copiar") WA.Entrada.copiar(enlace); });
   }
 
   function apariencia(tema, acento) {
@@ -59,100 +102,52 @@
 
   function sincronizacion() {
     var N = WA.Nube, G = WA.GitHub, hay = N.token;
+    if (WA.Sesion.modo === "demostración") return '<p class="detalle">En la demostración no se guarda nada.</p>';
     return '<div class="filas">' +
       fila("Estado", esc(N.textoEstado()), "", "apilar") +
-      fila("Archivo", "Repositorio privado. GitHub solo ve texto cifrado; los adjuntos van aparte, en <code>adjuntos/</code>.",
-        "<code>" + esc(N.archivo) + "</code>", "apilar") +
-      fila("Token de GitHub", hay ? "Guardado en este dispositivo, cifrado con la cuenta. Es solo tuyo: cada representante usa el suyo."
-          : "Sin token, lo que hagas solo está en este dispositivo y la junta no lo ve.",
-        '<button type="button" class="btn ' + (hay ? "btn-secundario" : "btn-primario") + '" id="a-token">' + (hay ? "Cambiar token" : "Pegar token") + "</button>") +
+      N.compartimentos().map(function (c) {
+        var que = c.escribe ? "Lees y guardas" : c.lee ? (c.quiereEscribir ? "Lees; para guardar falta su token (avisa a la Administración)" : "Solo lees") : "No tienes su llave";
+        return fila(esc(c.nombre), esc(que), "<code>" + esc(c.repo) + "</code>", "apilar");
+      }).join("") +
       fila("Autoguardado", "Cada cambio se sube solo a GitHub unos segundos después.",
         '<input type="checkbox" class="conmutador" id="a-auto" aria-label="Autoguardado"' + (N.autoguardado() ? " checked" : "") + (hay ? "" : " disabled") + ">") +
       fila("Guardar ahora", "Sube lo que haya sin subir. También con ⌘S / Ctrl+S o pulsando el estado de abajo.",
         '<button type="button" class="btn btn-secundario" id="a-guardar"' + (hay ? "" : " disabled") + ">Guardar</button>") +
-      fila("Sincronizar ahora", "Trae lo que haya guardado el resto de la junta y sube lo de aquí.",
+      fila("Sincronizar ahora", "Trae lo que haya guardado el resto y sube lo de aquí.",
         '<button type="button" class="btn btn-secundario" id="a-sincronizar"' + (hay ? "" : " disabled") + ">Sincronizar</button>") +
       "</div>" +
-      (G.DEV ? '<p class="campo-ayuda">Entorno de desarrollo: GitHub es el servidor local, con datos de prueba (token «dev»).</p>' : "");
-  }
-
-  function ayudaToken() {
-    return '<details class="ayuda"><summary>¿Qué token?</summary><p>Uno <b>fine-grained</b> de GitHub (Settings → Developer settings → ' +
-      "Personal access tokens → Fine-grained tokens), con acceso <b>solo</b> al repositorio <code>" + esc(WA.GitHub.REPO.repo) +
-      "</code> y permiso <b>Contents: Read and write</b>. Ponle de nombre, por ejemplo, <code>ABIES-Tunombre-Agora</code>. " +
-      "Se guarda cifrado, solo en este dispositivo.</p></details>";
-  }
-
-  function pegarToken() {
-    var d = null, conectado = false;
-    return UI.dialogo({
-      titulo: "Token de GitHub",
-      contenido: "<p>Para guardar la asociación, cifrada, en <code>" + esc(WA.GitHub.REPO.repo) + "</code> y compartirla con el resto de la junta.</p>" +
-        ayudaToken() +
-        '<form class="formulario" novalidate><div class="rejilla">' +
-        UI.campo({ nombre: "token", etiqueta: "Token", valor: "", requerido: true, ancho: "completo" }) +
-        "</div></form>",
-      botones: [{ texto: "Cancelar", valor: "cancelar" }, { texto: "Guardar", valor: "enviar", estilo: "btn-primario" }],
-      alAbrir: function (dlg) {
-        d = dlg;
-        var i = d.querySelector('[name="token"]');
-        if (i) { i.setAttribute("autocomplete", "off"); i.setAttribute("autocapitalize", "off"); i.setAttribute("spellcheck", "false"); i.placeholder = "github_pat_…"; }
-      },
-      // Se comprueba el token antes de cerrar: si no vale, se dice y se queda abierta
-      validar: function (form) {
-        var btn = d.querySelector('[data-valor="enviar"]');
-        btn.disabled = true;
-        UI.marcarError(form, "token", "");
-        WA.Nube.cambiarToken(form.elements.token.value).then(function () {
-          conectado = true;
-          d.querySelector('.dialogo-botones [data-valor="cancelar"]').click();
-        }).catch(function (e) {
-          UI.marcarError(form, "token", e.message || String(e));
-          btn.disabled = false;
-        });
-        return false;
-      },
-    }).then(function () { return conectado; });
+      '<p class="campo-ayuda">GitHub solo ve texto cifrado: cada compartimento, con su llave. Los adjuntos van en el repositorio de su compartimento, en <code>adjuntos/</code>.</p>' +
+      (G.DEV ? '<p class="campo-ayuda">Entorno de desarrollo: GitHub es el servidor local, con datos de prueba.</p>' : "");
   }
 
   function seguridad() {
+    var demo = WA.Sesion.modo === "demostración";
     return '<div class="filas">' +
-      fila("Contraseña y clave de recuperación", "Son las de tu cuenta de SweetSuite, para todas tus apps.",
-        '<button type="button" class="btn btn-secundario" id="a-cuenta">Abrir</button>') +
-      fila("Bloquear", "Vuelve a la entrada de SweetSuite. También se bloquea sola tras un rato sin usarla (lo eliges en tu cuenta).",
+      fila("Bloquear", "Vuelve a la entrada; tus datos se quedan aquí, cifrados. También se bloquea sola tras 15 minutos sin usarla.",
         '<button type="button" class="btn btn-secundario" id="a-bloquear">Bloquear</button>') +
+      (demo ? "" : fila("Olvidar este dispositivo", "Para un ordenador prestado: borra de aquí tu llavero y los datos. En GitHub no se toca nada.",
+        '<button type="button" class="btn btn-peligro" id="a-olvidar">Olvidar</button>')) +
       "</div>" +
-      "<h3>La app de antes</h3>" +
-      '<div class="filas">' +
-      fila("Traer una copia de antes", WA.Sesion.esAdmin
-          ? "El archivo .json que descargabas en «ABIES · Gestión». Se abre con lo de entonces y se junta con lo que ya haya aquí; la asociación y la configuración, las de la copia."
-          : "Lo hace Presidencia, una sola vez.",
-        WA.Sesion.esAdmin ? '<button type="button" class="btn btn-secundario" id="a-traer">Elegir copia…</button>' : "") +
-      "</div>" + aSolvento();
+      (WA.Sesion.esAdmin && !demo ? "<h3>Datos de antes</h3>" + '<div class="filas">' +
+        fila("Traer una copia", "Un archivo .json de Agora (SweetSuite) o de «ABIES · Gestión». Se junta con lo que ya haya; nada se borra. " +
+          "Cada cosa va a su compartimento al subir, y solo la ve quien tenga su llave.",
+          '<button type="button" class="btn btn-secundario" id="a-traer">Elegir copia…</button>') + "</div>" : "");
   }
 
-  // El dinero, a Solvento (TESORERIA.md): solo quien también tiene Solvento,
-  // que es Tesorería. Aquí no se borra nada; Solvento enseña lo que va a traer.
-  function aSolvento() {
-    var S = WA.Suite;
-    if (!S || !S.puedeUsar || !S.puedeUsar("solvento")) return "";
-    return "<h3>El dinero, a Solvento</h3>" + '<div class="filas">' +
-      fila("Llevar el dinero a Solvento", "La tesorería, las facturas, los anticipos y los proyectos y subvenciones pasan a Solvento, que es donde se llevan ahora. " +
-        "Aquí no se borra nada, y llevarlo otra vez no repite nada allí.<span class=\"detalle\" id=\"a-solvento-estado\"></span>",
-        '<button type="button" class="btn btn-secundario" id="a-solvento">Llevar a Solvento…</button>') + "</div>";
-  }
-  async function llevarASolvento() {
-    var c = await WA.TesUI.cargar(WA.Sesion.datos);
-    var p = WA.Traspaso.paquete(c, WA.Fechas.hoy());
-    var r = p.resumen;
-    var ok = await UI.confirmar("<p>Se prepara todo el dinero de Agora: " + r.movimientos + " apuntes (con las cuotas cobradas y los anticipos), " +
-      r.facturas + " facturas y " + r.subvenciones + " proyectos o subvenciones, de " + r.cuentas + " cuentas. Se abre Solvento, que te enseña lo que va a traer antes de guardarlo.</p>" +
-      "<p>Aquí no se borra nada.</p>", { titulo: "Llevar el dinero a Solvento", aceptar: "Llevar a Solvento", html: true });
+  async function olvidar() {
+    var ok = await UI.confirmar("Se borran de este dispositivo tu llavero, tus datos y lo pendiente de subir. Si hay cambios sin subir, se perderán. Para volver a entrar aquí hará falta el enlace de otro dispositivo.",
+      { titulo: "Olvidar este dispositivo", aceptar: "Olvidar", peligro: true });
     if (!ok) return;
-    if (!WA.Suite.enviar("agora", "solvento", p, { abrir: true })) UI.aviso("Ábrelo desde SweetSuite: Agora suelta no ve Solvento.", "error");
+    var u = WA.Sesion.usuario;
+    await WA.Sesion.bloquear();
+    await WA.Boveda.borrar();
+    await WA.Boveda.borrarArchivos();
+    WA.Sesion.olvidarPerfil(u.id);
+    Object.keys(localStorage).forEach(function (k) { if (k.indexOf(WA.Entorno.prefijo + "nube:" + u.id + ":") === 0) localStorage.removeItem(k); });
+    if (WA.Entrada) WA.Entrada.pintar();
   }
 
-  /** Traer la copia de antes: elegir el archivo, pedir lo de entonces y juntarla. */
+  /** Traer una copia: elegir el archivo, pedir lo de entonces y juntarla. */
   async function traerCopia() {
     var archivo = await UI.elegirArchivo(".json,application/json");
     if (!archivo) return;
@@ -164,20 +159,19 @@
       return UI.campo({ nombre: nombre, etiqueta: etiqueta, tipo: "password", requerido: true, atributos: 'autocomplete="off"' });
     };
     var campos = pide === "usuario"
-      ? "<p>Copia de ABIES" + fecha + ". Ábrela con <strong>tu</strong> nombre, cargo y contraseñas de la app de antes (vale la cuenta de administración o cualquier usuario de entonces).</p>" +
+      ? "<p>Copia de ABIES" + fecha + ". Ábrela con <strong>tu</strong> nombre, cargo y contraseñas de la app de antes.</p>" +
         '<form class="formulario" novalidate><div class="rejilla">' + UI.campo({ nombre: "nombre", etiqueta: "Nombre", requerido: true }) +
         UI.campo({ nombre: "cargo", etiqueta: "Cargo", requerido: true }) + "</div>" +
         clave("contrasena", "Contraseña personal") + clave("contrasenaArchivo", "Contraseña del archivo") + "</form>"
       : pide === "contrasena"
-        ? "<p>Copia antigua" + fecha + ", cifrada con una sola contraseña.</p>" + '<form class="formulario" novalidate>' + clave("contrasenaCopia", "Contraseña de la copia") + "</form>"
+        ? "<p>Copia cifrada" + fecha + ", con una sola contraseña.</p>" + '<form class="formulario" novalidate>' + clave("contrasenaCopia", "Contraseña de la copia") + "</form>"
         : "<p>Copia <strong>sin cifrar</strong>" + fecha + ". Cuando termines, bórrala: lleva los datos de los socios en claro.</p><form class=\"formulario\" novalidate></form>";
     var d = null, hecho = null;
     await UI.dialogo({
-      titulo: "Traer una copia de antes",
-      contenido: campos + '<p class="campo-ayuda">Los registros se juntan con los que ya haya; nada se borra. Los usuarios de entonces no se traen: quién entra lo dice SweetSuite.</p>',
+      titulo: "Traer una copia",
+      contenido: campos + '<p class="campo-ayuda">Los registros se juntan con los que ya haya; nada se borra. Los usuarios de entonces no se traen: quién entra lo dice la Administración.</p>',
       botones: [{ texto: "Cancelar", valor: "cancelar" }, { texto: "Traer", valor: "enviar", estilo: "btn-primario" }],
       alAbrir: function (dlg) { d = dlg; },
-      // Se abre antes de cerrar: si lo de entonces no vale, se dice y sigue abierta
       validar: function (form) {
         var btn = d.querySelector('[data-valor="enviar"]'), error = d.querySelector(".traer-error");
         if (!error) { error = document.createElement("p"); error.setAttribute("role", "status"); form.appendChild(error); }
@@ -203,10 +197,10 @@
   }
 
   function privacidad() {
-    return "<p>Agora <strong>no envía nada a ningún servidor</strong>: ni nube, ni analítica. Los datos están cifrados con la cuenta de ABIES en SweetSuite, y sin ella no se pueden leer.</p>" +
+    return "<p>La intranet <strong>solo habla con GitHub</strong>: ni analítica ni otros servidores. Lo que sube va cifrado por compartimentos, cada uno con su llave, y solo lo abre quien la tiene.</p>" +
       "<p>Aun así, la asociación es responsable de los datos personales de sus socios. Algunas buenas prácticas:</p><ul class=\"lista\">" +
-      "<li>Cada miembro de la junta, con su propia cuenta de representante: así queda registrado quién hace cada cambio. Cuando alguien deja la junta, pide a la Administración que le dé de baja.</li>" +
-      "<li>Contraseñas largas. Nunca envíes la contraseña de ABIES por el mismo canal que la de un representante.</li>" +
+      "<li>Cada persona, con su propia cuenta: así queda registrado quién hace cada cambio. Cuando alguien deja la junta o su departamento, la Administración le da de baja.</li>" +
+      "<li>Contraseñas largas. El enlace de alta y su PIN, siempre por canales distintos.</li>" +
       "<li>Las copias sin cifrar, bórralas en cuanto termines.</li>" +
       "<li>Recoge solo los datos que necesitas e informa a los socios de para qué se usan.</li>" +
       "<li>Cuando alguien se da de baja, revisa cuánto tiempo debes conservar sus datos.</li>" +
@@ -215,7 +209,7 @@
   }
 
   function acerca() {
-    return '<div class="filas">' + fila("Agora", "© 2026 Alberto Casado Vadillo. Todos los derechos reservados.",
+    return '<div class="filas">' + fila("Intranet ABIES", "Hecha a partir de Agora. © 2026 Alberto Casado Vadillo. Todos los derechos reservados; ABIES la usa con licencia.",
       '<code id="a-version">' + esc(raiz.WA_VERSION || "desarrollo") + "</code>") + "</div>";
   }
 
@@ -228,13 +222,13 @@
       : sec.id === "seguridad" ? seguridad()
       : sec.id === "privacidad" ? privacidad() : acerca();
     cont.innerHTML =
-      '<h1>Ajustes</h1><p class="intro">Tu cargo, cómo se ve Agora y tu cuenta de SweetSuite.</p>' +
+      '<h1>Ajustes</h1><p class="intro">Tu cuenta, cómo se ve la intranet y dónde se guarda.</p>' +
       '<div class="aj-layout"><nav class="aj-nav" aria-label="Secciones de Ajustes">' +
       SECCIONES.map(function (x) {
         return '<a class="aj-tab" href="#/ajustes/' + x.id + '"' + (x === sec ? ' aria-current="page"' : "") + ">" + x.titulo + "</a>";
       }).join("") + "</nav>" +
       '<section class="aj-body" aria-labelledby="aj-titulo"><h2 id="aj-titulo">' + sec.titulo + "</h2><p>" + sec.sub + "</p>" + cuerpo + "</section></div>" +
-      '<p class="version-pie">Agora ' + esc(raiz.WA_VERSION || "desarrollo") + "</p>";
+      '<p class="version-pie">Intranet ABIES ' + esc(raiz.WA_VERSION || "desarrollo") + "</p>";
 
     // En el móvil las secciones son una fila que se desliza: que se vea la elegida
     var activa = cont.querySelector(".aj-tab[aria-current]");
@@ -255,14 +249,8 @@
     });
     var propio = cont.querySelector("#a-acento-propio");
     if (propio) propio.addEventListener("change", function () { elegir(propio.value); });
-    var bt = cont.querySelector("#a-token"), ba = cont.querySelector("#a-auto");
+    var ba = cont.querySelector("#a-auto");
     var bg = cont.querySelector("#a-guardar"), bs = cont.querySelector("#a-sincronizar");
-    if (bt) bt.addEventListener("click", async function () {
-      if (!(await pegarToken())) return;
-      UI.aviso(WA.Nube.estado === "ok" ? "Conectado con GitHub." : "Token guardado.");
-      await WA.App.repintar();
-      if (WA.Suite.tokenGuardado) WA.Suite.tokenGuardado("agora");   // ¿cuándo caduca?
-    });
     if (ba) ba.addEventListener("change", function () {
       WA.Nube.ponerAutoguardado(ba.checked);
       UI.aviso(ba.checked ? "Autoguardado encendido." : "Autoguardado apagado: sube con Guardar o ⌘S.");
@@ -274,19 +262,12 @@
       UI.aviso(WA.Nube.estado === "ok" ? "Al día con GitHub." : WA.Nube.textoEstado(), WA.Nube.estado === "ok" ? "" : "error");
       await WA.App.repintar();
     });
-    var btr = cont.querySelector("#a-traer");
-    if (btr) btr.addEventListener("click", traerCopia);
-    var bsv = cont.querySelector("#a-solvento");
-    if (bsv) {
-      bsv.addEventListener("click", llevarASolvento);
-      datos.leer("config").then(function (cfg) {
-        var d = cfg && cfg.dineroEnSolvento, el = cont.querySelector("#a-solvento-estado");
-        if (d && el) el.textContent = " Ya se llevó el " + WA.Fechas.corta(d.fecha) + (d.por ? " (" + d.por + ")" : "") + ".";
-      });
-    }
-    var bc = cont.querySelector("#a-cuenta"), bb = cont.querySelector("#a-bloquear");
-    if (bc) bc.addEventListener("click", function () { WA.Suite.cuenta(); });
-    if (bb) bb.addEventListener("click", function () { WA.Suite.bloquear(); });
+    var on = function (id, f) { var b = cont.querySelector(id); if (b) b.addEventListener("click", f); };
+    on("#a-traer", traerCopia);
+    on("#a-contrasena", cambiarContrasena);
+    on("#a-dispositivo", enlaceDispositivo);
+    on("#a-olvidar", olvidar);
+    on("#a-bloquear", function () { WA.Sesion.bloquear(); });
   }
 
   WA.App.registrar({

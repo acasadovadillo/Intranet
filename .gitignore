@@ -18,3 +18,5 @@ Thumbs.db
 # ── Herramientas locales ───────────────────────────────────────────────
 .claude/
 node_modules/
+dev-data/
+__pycache__/

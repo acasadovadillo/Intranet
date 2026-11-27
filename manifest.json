@@ -1,10 +1,10 @@
 {
-  "name": "Agora",
-  "short_name": "Agora",
-  "description": "La asociación: socios, cuotas, tesorería, actividades y actas. Dentro de SweetSuite.",
+  "name": "Intranet ABIES",
+  "short_name": "ABIES",
+  "description": "La intranet de ABIES: socios, cuotas, tesorería, actividades, actas y avisos, cada uno con lo suyo.",
   "lang": "es",
-  "start_url": "../../?app=agora",
-  "scope": "../../",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#0e1015",
   "theme_color": "#0e1015",
@@ -27,5 +27,6 @@
       "type": "image/svg+xml",
       "purpose": "any"
     }
-  ]
+  ],
+  "id": "./"
 }
