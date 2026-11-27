@@ -18,7 +18,9 @@
 
   // ── Lo que hay que poner cuando exista la organización de ABIES ──────────
   var PRODUCCION = "acasadovadillo.github.io";   // dónde se publica la página
-  var ORGANIZACION = "ABIES-Asociacion";           // la organización de GitHub de ABIES (los datos)
+  // Dónde van los datos. De momento, para probar de verdad, en la cuenta de
+  // Alberto; cuando exista la organización de ABIES, se cambia aquí.
+  var ORGANIZACION = "acasadovadillo";
 
   var prod = location.hostname === PRODUCCION;
 

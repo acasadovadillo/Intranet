@@ -485,7 +485,9 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .acceso-pareja > div { display: flex; flex-direction: column; gap: 0.35rem; min-width: 0; }
 .acceso-grupo { border: 1px solid var(--borde); border-radius: var(--radio); padding: 12px 14px 4px; margin: 0 0 14px; display: flex; flex-direction: column; min-width: 0; }
 .acceso-grupo legend { font-size: 10.8px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--texto-3); padding: 0 6px; }
-.acceso-opciones .btn .detalle { display: block;  font-weight: 500; margin-left: 0.25rem; }
+/* Los botones grandes de la entrada: el título y, debajo, una línea más pequeña */
+.acceso-opciones .btn { flex-direction: column; gap: 2px; white-space: normal; text-align: center; padding-top: 10px; padding-bottom: 10px; }
+.acceso-opciones .btn .detalle { display: block; margin: 0; font-size: 12px; font-weight: 500; color: inherit; opacity: 0.8; }
 .acceso-olvido p { font-size: 0.88rem; color: var(--texto-2); margin: 0.6rem 0; }
 
 /* Solo lectura: el menú lleva un candado y la página una franja; los botones de

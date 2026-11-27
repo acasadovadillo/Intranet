@@ -44,6 +44,14 @@
 
   // ── Elegir quién entra ──────────────────────────────────────────────────
   function inicio() {
+    // Abierta como archivo no hay GitHub (ni de verdad ni el de pruebas): se dice cómo abrirla
+    if (location.protocol === "file:") {
+      marco("Ábrela con el servidor", "Abierta como archivo, la intranet no puede hablar con GitHub.",
+        '<p class="acceso-nota">Para probarla, en una terminal, desde la carpeta de la intranet:</p>' +
+        '<p class="clave-recuperacion"><code>python3 tools/dev/servidor.py</code></p>' +
+        '<p class="acceso-nota">y abre <strong>http://localhost:4600</strong>. Publicada en GitHub Pages ya no hace falta.</p>');
+      return;
+    }
     var enlace = WA.Sesion.leerEnlace(location.hash);
     if (enlace) return enlace.tipo === "alta" ? activar(enlace) : dispositivo(enlace);
     var perfiles = WA.Sesion.perfiles();
