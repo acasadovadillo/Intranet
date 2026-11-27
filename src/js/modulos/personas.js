@@ -1,7 +1,6 @@
 /*
  * Intranet ABIES — Módulo «Personas» (solo la Administración): altas, papeles,
- * bajas, enlaces nuevos, tokens de GitHub, departamentos y la clave de
- * recuperación.
+ * bajas, enlaces nuevos, tokens de GitHub y la clave de recuperación.
  *
  * Todo pasa por WA.Sesion.admin, que cambia accesos.json en GitHub
  * (datos/administracion.js hace las cuentas de llaves y tokens).
@@ -11,7 +10,7 @@
   var WA = raiz.WA, UI = WA.UI, esc = UI.esc, P = WA.Permisos;
   var NOMBRE_REPO = {
     lectura: "Lectura (todos los repositorios, solo leer)", llaves: "datos-llaves", comun: "datos-comun", socios: "datos-socios",
-    tesoreria: "datos-tesoreria", actividades: "datos-actividades", gobierno: "datos-gobierno", buzon: "datos-buzon (formulario de la web)",
+    buzon: "datos-buzon (formulario de la web)",
   };
 
   var trabajando = false;
@@ -25,26 +24,16 @@
     finally { trabajando = false; }
   }
 
-  /** Los papeles en un formulario: una casilla por papel y, para Coordinación, los departamentos. */
-  function camposPapeles(papeles, departamentos) {
+  /** Los papeles en un formulario: una casilla por papel. */
+  function camposPapeles(papeles) {
     papeles = papeles || [];
-    var tiene = function (papel, dep) { return papeles.some(function (x) { return x.papel === papel && (dep === undefined || x.departamento === dep); }); };
-    return '<fieldset class="grupo-opciones"><legend>Papeles en la junta</legend>' +
-      P.PAPELES.filter(function (x) { return x !== "Coordinación"; }).map(function (x) {
-        return '<label class="opcion"><input type="checkbox" name="papel:' + esc(x) + '"' + (tiene(x) ? " checked" : "") + "><span>" + esc(x) + "</span></label>";
-      }).join("") + "</fieldset>" +
-      '<fieldset class="grupo-opciones"><legend>Coordina el departamento de</legend>' + departamentos.map(function (d) {
-        return '<label class="opcion"><input type="checkbox" name="dep:' + esc(d) + '"' + (tiene("Coordinación", d) ? " checked" : "") + "><span>" + esc(d) + "</span></label>";
-      }).join("") + "</fieldset>";
+    var tiene = function (papel) { return papeles.some(function (x) { return x.papel === papel; }); };
+    return '<fieldset class="grupo-opciones"><legend>Papeles en la junta</legend>' + P.PAPELES.map(function (x) {
+      return '<label class="opcion"><input type="checkbox" name="papel:' + esc(x) + '"' + (tiene(x) ? " checked" : "") + "><span>" + esc(x) + "</span></label>";
+    }).join("") + "</fieldset>";
   }
   function leerPapeles(d) {
-    var r = [];
-    Object.keys(d).forEach(function (k) {
-      if (!d[k]) return;
-      if (k.indexOf("papel:") === 0) r.push({ papel: k.slice(6) });
-      if (k.indexOf("dep:") === 0) r.push({ papel: "Coordinación", departamento: k.slice(4) });
-    });
-    return r;
+    return Object.keys(d).filter(function (k) { return k.indexOf("papel:") === 0 && d[k]; }).map(function (k) { return { papel: k.slice(6) }; });
   }
   function resumenAcceso(papeles, admin) {
     var d = P.de({ papeles: papeles, admin: admin });
@@ -52,14 +41,14 @@
   }
 
   async function formularioPersona(p) {
-    var nueva = !p, deps = WA.Sesion.admin.departamentos();
+    var nueva = !p;
     var r = await UI.dialogo({
       titulo: nueva ? "Dar de alta" : "Editar a " + p.nombre,
       contenido: '<form class="formulario" novalidate><div class="rejilla">' +
         (nueva ? UI.campo({ nombre: "usuario", etiqueta: "Usuario", requerido: true, ayuda: "Minúsculas, sin espacios ni tildes: con él entra.", atributos: 'autocapitalize="off" autocomplete="off"' }) : "") +
         UI.campo({ nombre: "nombre", etiqueta: "Nombre", valor: p ? p.nombre : "", requerido: true }) +
         UI.campo({ nombre: "email", etiqueta: "Correo", tipo: "email", valor: p ? p.email : "", ayuda: "Para los avisos por correo (más adelante)." }) +
-        "</div>" + camposPapeles(p ? p.papeles : [], deps) +
+        "</div>" + camposPapeles(p ? p.papeles : []) +
         '<label class="opcion"><input type="checkbox" name="admin"' + (p && p.admin ? " checked" : "") + "><span>En la Administración (da de alta, reparte llaves y tokens)</span></label>" +
         '<p class="campo-ayuda" id="pe-resumen"></p></form>',
       botones: [{ texto: "Cancelar", valor: "cancelar" }, { texto: nueva ? "Dar de alta" : "Guardar", valor: "enviar", estilo: "btn-primario" }],
@@ -137,18 +126,6 @@
     if (e) { UI.aviso("Token guardado."); WA.App.repintar(); }
   }
 
-  async function departamentos() {
-    var r = await UI.dialogo({
-      titulo: "Departamentos",
-      contenido: '<form class="formulario" novalidate>' + UI.campo({ nombre: "lista", etiqueta: "Uno por línea", tipo: "textarea", filas: 6, ancho: "completo",
-        valor: WA.Sesion.admin.departamentos().join("\n") }) + "</form>",
-      botones: [{ texto: "Cancelar", valor: "cancelar" }, { texto: "Guardar", valor: "enviar", estilo: "btn-primario" }],
-    });
-    if (r.valor !== "enviar") return;
-    var e = await hacer("Guardando…", function () { return WA.Sesion.admin.ponerDepartamentos(r.datos.lista.split(/\n+/)); });
-    if (e) WA.App.repintar();
-  }
-
   async function recuperacion() {
     var ok = await UI.confirmar("Se crea una clave de recuperación nueva. La de ahora deja de abrir lo que se guarde a partir de ahora. Guárdala fuera de la intranet.",
       { titulo: "Clave de recuperación nueva", aceptar: "Crear" });
@@ -168,8 +145,7 @@
     var rotar = tokens.filter(function (t) { return t.rotar || !t.puesto; });
     cont.innerHTML = "<h1>Personas</h1>" +
       '<p class="intro">Quién entra en la intranet, con qué papeles, y las llaves y los tokens que lo hacen posible.</p>' +
-      '<div class="acciones"><button type="button" class="btn btn-primario" id="pe-alta">Dar de alta</button>' +
-      '<button type="button" class="btn btn-secundario" id="pe-deps">Departamentos</button></div>' +
+      '<div class="acciones"><button type="button" class="btn btn-primario" id="pe-alta">Dar de alta</button></div>' +
       (rotar.length ? '<section class="tarjeta tarjeta-alerta"><h2>Tokens por revisar</h2><p>' + rotar.map(function (t) {
         return esc(NOMBRE_REPO[t.repo]) + (t.puesto ? " (lo tenía alguien que ya no debe: cámbialo en GitHub)" : " (falta)");
       }).join("; ") + '.</p><p class="detalle">Créalo nuevo en GitHub, pégalo abajo y borra el de antes.</p></section>' : "") +
@@ -195,7 +171,6 @@
 
     var por = function (u) { return gente.filter(function (p) { return p.usuario === u; })[0]; };
     cont.querySelector("#pe-alta").addEventListener("click", alta);
-    cont.querySelector("#pe-deps").addEventListener("click", departamentos);
     cont.querySelector("#pe-rec").addEventListener("click", recuperacion);
     cont.querySelectorAll("[data-editar]").forEach(function (b) { b.addEventListener("click", function () { editar(por(b.getAttribute("data-editar"))); }); });
     cont.querySelectorAll("[data-reiniciar]").forEach(function (b) { b.addEventListener("click", function () { reiniciar(por(b.getAttribute("data-reiniciar"))); }); });

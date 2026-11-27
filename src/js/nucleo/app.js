@@ -60,13 +60,11 @@
   }
 
   var GRUPOS = [
-    { titulo: "", ids: ["inicio", "avisos", "directorio"] },
-    { titulo: "Gente", ids: ["asociacion", "socios", "cuotas", "actividades"] },
-    { titulo: "Dinero", ids: ["tesoreria", "facturas", "iva", "proyectos"] },
-    { titulo: "Gobierno", ids: ["actas", "obligaciones", "documentos", "informes"] },
+    { titulo: "", ids: ["inicio", "avisos"] },
+    { titulo: "Socios", ids: ["socios", "cuotas", "asociacion"] },
     { titulo: "Cuenta", ids: ["personas", "registro", "ajustes"] },
   ];
-  var BARRA_MOVIL = { inicio: "Inicio", avisos: "Avisos", socios: "Socios", tesoreria: "Tesorería", actividades: "Actividades", actas: "Actas" };
+  var BARRA_MOVIL = { inicio: "Inicio", avisos: "Avisos", socios: "Socios", cuotas: "Cuotas", ajustes: "Ajustes" };
 
   var svg = function (trazos, clase) {
     return '<svg' + (clase ? ' class="' + clase + '"' : "") + ' viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + trazos + "</svg>";

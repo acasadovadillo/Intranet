@@ -8,14 +8,11 @@
  *     esquema: 7,                 ← versión de esta forma; sube cuando cambia
  *     meta: { creado, modificado, ultimaCopia, cambiosDesdeCopia },
  *     asociacion: { nombre, siglas, nif, domicilio: {…por partes…}, ... },   ← un objeto suelto
- *     config: { tiposSocio, cuentas, categorias, iva, facturacion, reglas, presupuestos, ... },
- *     junta: [ { id, cargo, nombre, ... } ],      ← colecciones: listas de registros
- *     socios: [...], cuotas: [...], remesas: [...]  (ver logica/socios.js y logica/cuotas.js)
- *     movimientos, facturas, anticipos, proyectos   (ver logica/tesoreria.js y logica/facturas.js)
- *     actividades (con sus inscripciones)           (ver logica/actividades.js)
- *     actas, obligaciones                           (ver logica/actas.js y logica/obligaciones.js)
- *     documentos   fichas de los archivos adjuntos; los bytes van cifrados aparte (ver datos/boveda.js)
- *     ... (cada fase añade sus colecciones: socios, cuotas, facturas…)
+ *     config: { tiposSocio, cuentas, siguienteNumeroSocio, ... },
+ *     socios: [ { id, numero, nombre, ... } ],   ← colecciones: listas de registros
+ *     cuotas: [...], remesas: [...], solicitudes: [...], avisos: [...]  (ver logica/)
+ *     documentos   fichas de los adjuntos (justificantes); los bytes van cifrados aparte
+ *     ... (desde la v13, solo lo de socios)
  *   }
  *
  * Reglas para todo registro de una colección:
@@ -40,24 +37,27 @@
  *            · v10 convocatorias de asambleas y reuniones (ver logica/convocatorias.js).
  *            · v11 solicitudes de admisión de socios (ver logica/admisiones.js).
  *            · v12 avisos de la intranet (ver logica/avisos.js).
+ *            · v13 solo socios: fuera tesorería, actividades, actas, obligaciones y junta
+ *              (la intranet se centra en la base de datos de socios y sus cuotas).
  */
 (function (raiz, fabrica) {
   var Direccion = typeof require === "function" ? require("../nucleo/direccion.js") : raiz.WA.Direccion;
-  var Tesoreria = typeof require === "function" ? require("../logica/tesoreria.js") : raiz.WA.Tesoreria;
-  var Actas = typeof require === "function" ? require("../logica/actas.js") : raiz.WA.Actas;
-  var modulo = fabrica(Direccion, Tesoreria, Actas);
+  var modulo = fabrica(Direccion);
   if (typeof module === "object" && module.exports) module.exports = modulo;
   else (raiz.WA = raiz.WA || {}).Esquema = modulo;
-})(typeof self !== "undefined" ? self : this, function (Direccion, Tesoreria, Actas) {
+})(typeof self !== "undefined" ? self : this, function (Direccion) {
   "use strict";
 
   // El identificador del documento no cambia con el nombre (Agora): así se
   // siguen abriendo los datos y las copias de antes.
   var APP = "webkit_asociaciones";
-  var VERSION = 12;
+  var VERSION = 13;
 
   /** Las colecciones (listas de registros) que existen en esta versión. */
-  var COLECCIONES = ["junta", "socios", "cuotas", "remesas", "movimientos", "facturas", "anticipos", "proyectos", "actividades", "actas", "obligaciones", "documentos", "registro", "convocatorias", "solicitudes", "avisos"];
+  var COLECCIONES = ["socios", "cuotas", "remesas", "solicitudes", "documentos", "registro", "avisos"];
+  /** Lo que había antes de la v13 y ya no se guarda. */
+  var QUITADAS = ["junta", "movimientos", "facturas", "anticipos", "proyectos", "actividades", "actas", "obligaciones", "convocatorias"];
+  var CONFIG_QUITADA = ["categorias", "iva", "facturacion", "reglas", "presupuestos", "zonaHoraria", "organos", "actas", "memorias", "dineroEnSolvento", "cobrosEnSolvento"];
 
   /** Cargos habituales de una junta directiva. Los estatutos de cada asociación
    *  pueden llamarlos de otra forma: por eso existe «Otro». */
@@ -80,20 +80,10 @@
   /*
    * Configuración de la asociación (no de este ordenador):
    *   tiposSocio  tipos de socio con su cuota y periodicidad (ver logica/cuotas.js)
-   *   cuentas     dónde está el dinero: { id, nombre, tipo: "banco" | "caja", iban, saldoInicial (céntimos), fechaSaldoInicial }
+   *   cuentas     dónde se cobra: { id, nombre, tipo: "banco" | "caja", iban }
    *   siguienteNumeroSocio  contador: un número de socio nunca se reutiliza
-   *   categorias  de ingreso y gasto: { id, nombre, tipo: "ingreso" | "gasto", iva (tratamiento habitual), activa }
-   *   iva         { presenta, prorrata (% de deducción, 100 = todo), saldoACompensarInicial,
-   *                 periodoSaldoInicial ("2026-T1"), devolucionesSolicitadas: ["2026-T4"] }
-   *   facturacion { serie, motivoExencion, condicionesPago, pie }   (para las facturas emitidas)
-   *   reglas      para clasificar el extracto del banco: [{ texto, categoriaId }]
-   *   presupuestos  presupuesto anual aprobado: { "2026": { categoriaId: céntimos } }
-   *   zonaHoraria   para exportar el calendario (.ics): "Europe/Madrid" o "Atlantic/Canary"
-   *   organos       órganos que levantan actas: [{ id, nombre, prefijo, tipo }]
-   *   actas         { numeracion: "anual" | "correlativa" }
-   *   limiteArchivoMB  tamaño máximo de un adjunto
-   *   memorias      textos libres de la memoria anual: { "2026": { presentacion, fines, valoracion } }
-   *   (cada categoría puede llevar «partida»: la del modelo de cuentas ESFL; ver logica/informes.js)
+   *   limiteArchivoMB  tamaño máximo de un adjunto (el justificante de pago)
+   *   acentos     el color de cada persona (ver nucleo/app.js)
    */
   function configVacia() {
     return {
@@ -101,16 +91,7 @@
       cuentas: [{ id: "banco", nombre: "Cuenta bancaria", tipo: "banco", iban: "", saldoInicial: 0, fechaSaldoInicial: "" },
         { id: "caja", nombre: "Caja (efectivo)", tipo: "caja", iban: "", saldoInicial: 0, fechaSaldoInicial: "" }],
       siguienteNumeroSocio: 1,
-      categorias: Tesoreria.categoriasPorDefecto(),
-      iva: { presenta: false, prorrata: 100, saldoACompensarInicial: 0, periodoSaldoInicial: "", devolucionesSolicitadas: [] },
-      facturacion: { serie: "", motivoExencion: "", condicionesPago: "", pie: "" },
-      reglas: [],
-      presupuestos: {},
-      zonaHoraria: "Europe/Madrid",
-      organos: Actas.organosPorDefecto(),
-      actas: { numeracion: "anual" },
       limiteArchivoMB: 10,
-      memorias: {},
     };
   }
 
@@ -134,6 +115,13 @@
    * así una importación incompleta se rellena en vez de romperse).
    */
   var MIGRACIONES = {
+    // 12 → 13: solo socios. Lo demás se quita (sigue en Agora, de donde se trajo).
+    12: function (doc) {
+      QUITADAS.forEach(function (c) { delete doc[c]; });
+      if (doc.config) CONFIG_QUITADA.forEach(function (k) { delete doc.config[k]; });
+      doc.esquema = 13;
+      return doc;
+    },
     // 11 → 12: los avisos de la intranet (quién tiene algo pendiente).
     11: function (doc) {
       if (!Array.isArray(doc.avisos)) doc.avisos = [];
@@ -232,7 +220,7 @@
     5: function (doc) {
       ["actas", "obligaciones", "documentos"].forEach(function (c) { if (!Array.isArray(doc[c])) doc[c] = []; });
       doc.config = doc.config || {};
-      if (!Array.isArray(doc.config.organos) || !doc.config.organos.length) doc.config.organos = Actas.organosPorDefecto();
+      if (!Array.isArray(doc.config.organos) || !doc.config.organos.length) doc.config.organos = [];
       doc.config.actas = Object.assign({ numeracion: "anual" }, doc.config.actas || {});
       if (!(doc.config.limiteArchivoMB > 0)) doc.config.limiteArchivoMB = 10;
       doc.esquema = 6;
@@ -284,16 +272,7 @@
     doc.config = Object.assign(configVacia(), doc.config || {});
     if (!Array.isArray(doc.config.tiposSocio) || !doc.config.tiposSocio.length) doc.config.tiposSocio = configVacia().tiposSocio;
     if (!Array.isArray(doc.config.cuentas) || !doc.config.cuentas.length) doc.config.cuentas = configVacia().cuentas;
-    if (!Array.isArray(doc.config.categorias) || !doc.config.categorias.length) doc.config.categorias = configVacia().categorias;
-    doc.config.iva = Object.assign(configVacia().iva, doc.config.iva || {});
-    doc.config.facturacion = Object.assign(configVacia().facturacion, doc.config.facturacion || {});
-    if (!Array.isArray(doc.config.reglas)) doc.config.reglas = [];
-    if (!doc.config.presupuestos || typeof doc.config.presupuestos !== "object") doc.config.presupuestos = {};
-    if (!doc.config.zonaHoraria) doc.config.zonaHoraria = "Europe/Madrid";
-    if (!Array.isArray(doc.config.organos) || !doc.config.organos.length) doc.config.organos = Actas.organosPorDefecto();
-    doc.config.actas = Object.assign({ numeracion: "anual" }, doc.config.actas || {});
     if (!(doc.config.limiteArchivoMB > 0)) doc.config.limiteArchivoMB = 10;
-    if (!doc.config.memorias || typeof doc.config.memorias !== "object") doc.config.memorias = {};
     COLECCIONES.forEach(function (c) { if (!Array.isArray(doc[c])) doc[c] = []; });
     return doc;
   }

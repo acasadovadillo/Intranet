@@ -311,7 +311,7 @@
   }
   async function abrirDirectorio(accesos, llaves) {
     var caja = accesos.directorio;
-    if (!caja || !llaves) return { personas: {}, departamentos: [] };
+    if (!caja || !llaves) return { personas: {} };
     var l = llaves.todas.filter(function (x) { return x.id === caja.llave; })[0] || llaves.actual;
     return JSON.parse(dec.decode(await descifrar(caja, await claveAES(l.bytes))));
   }

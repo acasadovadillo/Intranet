@@ -1,7 +1,7 @@
 {
   "name": "Intranet ABIES",
   "short_name": "ABIES",
-  "description": "La intranet de ABIES: socios, cuotas, tesorería, actividades, actas y avisos, cada uno con lo suyo.",
+  "description": "La intranet de ABIES: la base de datos de socios, con altas desde la web, bajas y cuotas.",
   "lang": "es",
   "start_url": "./",
   "scope": "./",

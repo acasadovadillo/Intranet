@@ -100,19 +100,17 @@ test("la cabecera no deja ver usuarios ni claves sin la contraseña del archivo"
   assert.ok(!/Alberto|Tesorer|ABIES|publica|privada/.test(texto), "nada legible en el archivo");
 });
 
-test("permisos por cargo: ve todo, edita lo suyo", () => {
+test("permisos por cargo de la app de antes: edita lo suyo", () => {
   const sec = (c) => Permisos.porDefecto(c);
-  assert.deepEqual(sec("Tesorería"), ["cuotas", "tesoreria", "facturas", "iva", "proyectos"]);
+  assert.deepEqual(sec("Tesorería"), ["cuotas"]);
   assert.deepEqual(sec("Vicetesorería"), sec("Tesorería"), "Vicetesorería edita lo mismo que Tesorería");
-  assert.ok(sec("Secretaria").includes("actas") && !sec("Secretaria").includes("tesoreria"));
-  assert.deepEqual(sec("Vocalía de actividades"), ["actividades"]);
+  assert.deepEqual(sec("Secretaria"), ["asociacion", "socios"]);
   assert.equal(sec("Presidencia").length, Permisos.IDS.length);
-  assert.equal(sec("Vicepresidencia").length, Permisos.IDS.length);
   assert.deepEqual(sec("Otro cargo"), []);
   const tes = { rol: "cargo", permisos: sec("Tesorería") };
-  assert.equal(Permisos.puedeEditar(tes, "tesoreria"), true);
-  assert.equal(Permisos.puedeEditar(tes, "actas"), false);
+  assert.equal(Permisos.puedeEditar(tes, "cuotas"), true);
+  assert.equal(Permisos.puedeEditar(tes, "socios"), false);
   assert.equal(Permisos.puedeEditar(tes, "inicio"), true, "las páginas sin datos no se bloquean");
-  assert.equal(Permisos.puedeEditar({ rol: "admin", permisos: [] }, "actas"), true);
+  assert.equal(Permisos.puedeEditar({ rol: "admin", permisos: [] }, "socios"), true);
   assert.equal(Permisos.puedeEditar(null, "socios"), false);
 });

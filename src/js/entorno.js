@@ -5,9 +5,10 @@
  * es de quien es el código). Los DATOS van en la organización de GitHub de
  * ABIES, en repositorios privados:
  *
- *   datos-llaves       accesos.json: quién tiene qué llave y qué token (solo lo escribe la Administración)
- *   datos-comun        lo común (cifrado) y el llavero de cada persona (personas/<usuario>.json)
- *   datos-socios, datos-tesoreria, datos-actividades, datos-gobierno   un compartimento cada uno, cifrado
+ *   datos-llaves   accesos.json: quién tiene qué llave y qué token (solo lo escribe la Administración)
+ *   datos-comun    lo común (cifrado) y el llavero de cada persona (personas/<usuario>.json)
+ *   datos-socios   los socios, sus cuotas y las solicitudes, cifrados
+ *   datos-buzon    lo que llega cifrado del formulario de alta de la web
  *
  * Cualquier otra dirección (localhost…) es desarrollo, y en desarrollo nada
  * habla con GitHub: tools/dev/servidor.py hace de GitHub con datos de prueba.

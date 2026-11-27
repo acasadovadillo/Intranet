@@ -47,6 +47,14 @@
     return s.length.toString(36) + "." + h.toString(36);
   }
 
+  /** ¿No hay nada en este trozo? (ni registros, ni apuntes, ni adjuntos) */
+  function vacio(t) {
+    return Object.keys(t).every(function (k) {
+      if (k === "asociacion" || k === "config") return false;
+      return !Array.isArray(t[k]) || !t[k].length;
+    });
+  }
+
   /** La huella de un trozo, sin la fecha de «modificado» del documento entero (cambia con cualquier cosa). */
   function huellaTrozo(t) {
     var m = t.meta || {};
@@ -167,6 +175,8 @@
         for (var i = 0; i < escribe.length; i++) {
           var comp = escribe[i], h = huellaTrozo(partes[comp]), llave = S.p.llaves[comp].actual;
           if (h === S.subido[comp] && (S.llaveRemota[comp] || llave.id) === llave.id) continue;
+          // Un compartimento sin nada, que nunca se subió, no se sube (no hace falta su token)
+          if (!S.sha[comp] && vacio(partes[comp])) continue;
           var bloque = await WA.Llaves.cifrarTrozo(comp, partes[comp], llave);
           S.sha[comp] = await G().escribir(S.p.tokens[comp], comp, G().DATOS, JSON.stringify(bloque), S.sha[comp], mensaje(comp));
           S.subido[comp] = h;

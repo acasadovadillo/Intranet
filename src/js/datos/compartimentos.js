@@ -8,15 +8,10 @@
  * su propia llave. Quien no tiene la llave de un compartimento no lo lee, y
  * quien no tiene su token no puede escribir en él.
  *
- *   comun        asociación, configuración, junta y avisos     (todos)
- *   socios       socios, cuotas, remesas y solicitudes de alta
- *   tesoreria    movimientos, facturas, anticipos, proyectos y subvenciones
- *   actividades  actividades con sus inscripciones
- *   gobierno     actas, convocatorias, obligaciones y documentos generales
+ *   comun   la asociación, la configuración (tipos de socio) y los avisos   (todos)
+ *   socios  socios, cuotas, remesas, solicitudes de alta y sus justificantes
  *
- * Los adjuntos («documentos») van con lo que adjuntan: los de una actividad, en
- * actividades; los de un proyecto, en tesorería; los demás, en gobierno. El
- * registro de cambios se parte igual: cada apunte va con lo que cambió.
+ * El registro de cambios se parte igual: cada apunte va con lo que cambió.
  * Las marcas de borrado (solo ids y fechas) van en todos.
  *
  *   partir(doc)    → { comun: trozo, socios: trozo, … }
@@ -33,46 +28,28 @@
   "use strict";
 
   var LISTA = [
-    { id: "comun", nombre: "Común", descripcion: "La asociación, la configuración, la junta y los avisos. Lo tienen todos." },
-    { id: "socios", nombre: "Socios", descripcion: "Fichas de socios, cuotas, remesas y solicitudes de alta." },
-    { id: "tesoreria", nombre: "Tesorería", descripcion: "Movimientos, facturas, anticipos, presupuestos y subvenciones." },
-    { id: "actividades", nombre: "Actividades", descripcion: "Actividades y eventos, con sus inscripciones." },
-    { id: "gobierno", nombre: "Gobierno", descripcion: "Actas, convocatorias, obligaciones y documentos de la asociación." },
+    { id: "comun", nombre: "Común", descripcion: "La asociación, los tipos de socio y los avisos. Lo tienen todos." },
+    { id: "socios", nombre: "Socios", descripcion: "Fichas de socios, cuotas, remesas y solicitudes de alta, con sus justificantes." },
   ];
   var IDS = LISTA.map(function (c) { return c.id; });
 
   /** De quién es cada colección. «documentos» y «registro» se reparten aparte. */
   var DE_COLECCION = {
-    junta: "comun", avisos: "comun",
+    avisos: "comun",
     socios: "socios", cuotas: "socios", remesas: "socios", solicitudes: "socios",
-    movimientos: "tesoreria", facturas: "tesoreria", anticipos: "tesoreria", proyectos: "tesoreria",
-    actividades: "actividades",
-    actas: "gobierno", convocatorias: "gobierno", obligaciones: "gobierno",
   };
   var OBJETOS = { asociacion: "comun", config: "comun" };
 
   /** El compartimento que hay que poder leer para ver cada sección (#/modulo). */
-  var DE_MODULO = {
-    asociacion: "comun",
-    socios: "socios", cuotas: "socios",
-    tesoreria: "tesoreria", facturas: "tesoreria", iva: "tesoreria", proyectos: "tesoreria",
-    actividades: "actividades",
-    actas: "gobierno", obligaciones: "gobierno", documentos: "gobierno",
-  };
+  var DE_MODULO = { asociacion: "comun", socios: "socios", cuotas: "socios" };
 
-  /** Dónde va un adjunto, según lo que adjunta. */
-  var DE_VINCULO = { actividad: "actividades", proyecto: "tesoreria", factura: "tesoreria", movimiento: "tesoreria", anticipo: "tesoreria",
-    acta: "gobierno", convocatoria: "gobierno", socio: "socios", solicitud: "socios" };
-  function deDocumento(d) {
-    var vs = (d && d.vinculos) || [];
-    for (var i = 0; i < vs.length; i++) if (DE_VINCULO[vs[i].tipo]) return DE_VINCULO[vs[i].tipo];
-    return "gobierno";
-  }
+  /** Dónde va un adjunto: todos son de socios (los justificantes de pago). */
+  function deDocumento() { return "socios"; }
 
   /** Dónde va un apunte del registro: con lo que cambió. */
   function deApunte(a, docs) {
-    if (a.donde === "documentos" && a.registroId && docs[a.registroId]) return docs[a.registroId];
-    return DE_COLECCION[a.donde] || OBJETOS[a.donde] || DE_MODULO[a.donde] || (a.donde === "documentos" ? "gobierno" : "comun");
+    if (a.donde === "documentos") return (a.registroId && docs[a.registroId]) || "socios";
+    return DE_COLECCION[a.donde] || OBJETOS[a.donde] || DE_MODULO[a.donde] || "comun";
   }
 
   var copiar = function (x) { return JSON.parse(JSON.stringify(x)); };

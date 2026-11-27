@@ -1,55 +1,69 @@
 # Intranet ABIES
 
-La intranet de la **Asociación de Biodiversidad e Investigación Española (ABIES)**: socios, admisiones y cuotas, tesorería, actividades, actas, obligaciones, documentos, informes y avisos. Cada persona ve **solo lo que le toca**, y GitHub solo guarda datos cifrados.
+La **base de datos de socios** de la Asociación de Biodiversidad e Investigación Española (ABIES), dentro de GitHub y cifrada. Incluye:
 
-Está hecha a partir de **Agora**, la app de ABIES que vivía dentro de SweetSuite. Este repositorio conserva su historial. El plan completo y las decisiones están en [docs/00_Requisitos_y_propuesta_intranet.md](docs/00_Requisitos_y_propuesta_intranet.md).
+- **Altas** desde un formulario en la web de ABIES. Los datos se cifran en el navegador de quien los rellena y llegan solos a la intranet.
+- **Doble visto bueno**: Secretaría revisa los datos y Tesorería confirma el pago. Con los dos, la persona es socia y su primera cuota queda pagada.
+- **Bajas** y fichas de los socios, y el libro de registro.
+- **Renovaciones de las cuotas**: emitir las del año, cobrar, remesas SEPA para las domiciliadas e impagados.
+- Cada persona de la junta entra **con su cuenta** y ve solo lo que le toca.
+
+Está hecha a partir de **Agora**, la app de ABIES que vivía dentro de SweetSuite, y conserva su historial.
 
 ## Cómo funciona
 
-- **Sin servidor y gratis.** Es una página estática (GitHub Pages) que guarda los datos en repositorios privados de la organización de GitHub de ABIES.
-- **Cuentas:** la junta directiva y los coordinadores de departamento. Cada persona tiene usuario y contraseña. **Nadie necesita una cuenta de GitHub.**
-- **Compartimentos.** Los datos se parten en cinco trozos, y cada uno va a su repositorio, cifrado con su propia llave (AES-256-GCM):
+- **Sin servidor y gratis.** Es una página estática (GitHub Pages) que guarda los datos en repositorios privados de GitHub.
+- **Cuentas:** cada persona de la junta tiene usuario y contraseña. Nadie necesita una cuenta de GitHub.
+- **Repositorios de datos**, todos privados:
 
-  | Compartimento | Qué lleva | Repositorio |
-  |---|---|---|
-  | Común | Asociación, configuración, junta y avisos | `datos-comun` |
-  | Socios | Socios, cuotas, remesas y solicitudes de alta | `datos-socios` |
-  | Tesorería | Movimientos, facturas, anticipos, presupuestos y subvenciones | `datos-tesoreria` |
-  | Actividades | Actividades con sus inscripciones | `datos-actividades` |
-  | Gobierno | Actas, convocatorias, obligaciones y documentos | `datos-gobierno` |
+  | Repositorio | Qué lleva |
+  |---|---|
+  | `datos-llaves` | `accesos.json`: quién tiene qué llave y qué token. Solo lo escribe la Administración |
+  | `datos-comun` | Los datos de la asociación, los tipos de socio y los avisos (cifrados), y el llavero de cada persona |
+  | `datos-socios` | Los socios, sus cuotas, las solicitudes de alta y los justificantes (cifrados) |
+  | `datos-buzon` | Lo que llega del formulario de la web, en sobres cerrados |
 
-  Y un buzón, `datos-buzon`, donde el formulario de la web deja las solicitudes de alta cifradas (ver más abajo).
+- **Leer = tener la llave.** Común y socios se cifran cada uno con su llave (AES-256-GCM). La llave va envuelta para la clave pública de cada persona que puede leerlo (ECDH P-256). Sin llave no se lee, lo hace cumplir el cifrado.
+- **Escribir = tener el token.** Los tokens de GitHub van cifrados dentro de `accesos.json`, cada uno solo para quien puede escribir en ese repositorio.
 
-- **Leer = tener la llave.** La llave de cada compartimento va envuelta para la clave pública de cada persona que puede leerlo (ECDH P-256). Sin llave no se lee, se tenga lo que se tenga. Lo hace cumplir el cifrado, no la app.
-- **Escribir = tener el token.** Cada repositorio tiene un token *fine-grained* de la cuenta de servicio de ABIES. Los tokens van cifrados dentro de `accesos.json`, solo para quien puede escribir en cada repositorio. Sin token, GitHub no deja escribir.
-- **Dentro de un compartimento**, qué sección edita cada papel lo hace cumplir la app ([src/js/logica/permisos.js](src/js/logica/permisos.js)). Por ejemplo, Tesorería cobra cuotas pero no edita las fichas de socios. Cada cambio queda firmado en el registro y en el historial de git.
-- **Papeles.** Presidencia, Vicepresidencia, Secretaría, Tesorería, Vicetesorería, Vocalía y Coordinación de un departamento. Los papeles se suman. La matriz de permisos está en la §4 del documento de la propuesta.
-- **Administración** (normalmente Presidencia): da de alta y de baja, cambia papeles y reparte llaves y tokens. Es la única que escribe en `datos-llaves/accesos.json`.
+### Papeles
+
+| Papel | Qué hace |
+|---|---|
+| **Secretaría** | Lleva los socios: fichas, bajas y el visto bueno de los datos en las altas |
+| **Tesorería** | Lleva las cuotas: cobros, renovaciones, remesas y el visto bueno del pago en las altas |
+| **Presidencia** | Ve los socios y edita los datos de la asociación |
+| **Vocalía** | Ve los socios |
+
+Los papeles se suman: con Secretaría y Tesorería a la vez, una persona puede dar los dos vistos buenos. La **Administración** (normalmente Presidencia) da de alta y de baja a quien entra en la intranet y reparte las llaves y los tokens.
 
 ### Hacerse socio desde la web
 
-1. En la web de ABIES, el formulario **[formulario/socio.html](formulario/socio.html)** (se enlaza o se incrusta con un `<iframe>`) pide los datos, el justificante de la transferencia y, si se quiere, el IBAN para domiciliar las renovaciones.
-2. Todo se **cifra en el navegador** de quien lo rellena con la clave pública del buzón de socios, como en un sobre cerrado. Desde ahí, nadie más que la intranet puede leerlo.
-3. El **cartero** ([tools/cartero/](tools/cartero/LEEME.md), un script gratuito de Google en la cuenta de ABIES) deja el sobre en el repositorio privado `datos-buzon` y manda un correo que solo dice «Nueva solicitud de socio».
-4. Cuando entra Secretaría o Tesorería, la intranet **recoge el buzón**: la solicitud aparece en *Socios › Admisiones*, con su justificante y un aviso para las dos.
-5. **Doble visto bueno**, en cualquier orden: Secretaría (los datos están bien; elige el tipo de socio) y Tesorería (*Pago recibido*). Con los dos, se le da de alta: número de socio, ficha con sus datos y consentimientos, domiciliación con su referencia de mandato y la **primera cuota ya pagada**.
+1. El formulario **[formulario/socio.html](formulario/socio.html)** se enlaza o se incrusta en la web de ABIES. Pide los datos, el justificante de la transferencia y, si se quiere, el IBAN para domiciliar las renovaciones. Si la persona es menor, pide también los datos de su tutor.
+2. Todo se **cifra en el navegador** con la clave pública del buzón de socios. Desde ese momento solo la intranet puede leerlo.
+3. El **cartero** ([tools/cartero/](tools/cartero/LEEME.md)), un script gratuito de Google en la cuenta de ABIES, deja el sobre en `datos-buzon` y manda un correo que solo dice «Nueva solicitud de socio».
+4. Cuando entra Secretaría o Tesorería, la intranet **recoge el buzón**: la solicitud aparece en *Socios › Admisiones*, con su justificante y un aviso.
+5. **Doble visto bueno**, en cualquier orden: Secretaría elige el tipo de socio y da el *Visto bueno*; Tesorería marca *Pago recibido*. Con los dos, la persona queda dada de alta, con su número, su ficha, la domiciliación con su referencia de mandato y la **primera cuota pagada**.
 6. Cuando la solicitud se ha resuelto y está guardada en GitHub, el sobre se borra del buzón.
 
-La privada del buzón va cifrada con la llave de socios: solo la abre quien lee socios. Si esa llave rota, el buzón se rehace y la intranet publica su clave nueva (`datos-buzon/clave-publica.json`), que el formulario recoge solo.
+### Altas en la intranet, bajas y recuperación
 
-Las renovaciones y las bajas se llevan en la intranet, como en Agora: *Cuotas* (emitir las del año, cobrar, remesas SEPA para las domiciliadas, impagados) y la ficha de cada socio (*Dar de baja*).
-
-### Altas, bajas y recuperación
-
-- **Alta:** en *Personas › Dar de alta* sale un **enlace** (caduca en 14 días) y un **PIN** de 6 cifras. Se mandan por canales distintos. Con los dos, la persona pone su contraseña y entra.
+- **Dar de alta a alguien de la junta:** en *Personas › Dar de alta* salen un **enlace** (caduca en 14 días) y un **PIN** de 6 cifras. Mándalos por canales distintos.
 - **Otro dispositivo:** en *Ajustes › Mi cuenta › Otro dispositivo* sale un enlace para entrar con la misma contraseña.
 - **Contraseña olvidada:** la Administración da un enlace nuevo. Los datos no se pierden.
-- **Baja, o pérdida de un papel:** las llaves que tenía esa persona **rotan**. La llave nueva lleva dentro las de antes, y los datos se vuelven a cifrar solos. Los tokens que tenía quedan marcados para cambiarlos en GitHub.
-- **Clave de recuperación de la asociación:** sale una sola vez, al crear la intranet. Abre todo si nadie de la Administración puede entrar. Guardadla fuera de la intranet.
+- **Baja de alguien de la junta:** las llaves que tenía **rotan** y los datos se vuelven a cifrar solos. Los tokens que tenía quedan marcados para cambiarlos en GitHub.
+- **Clave de recuperación de la asociación:** sale una sola vez, al crear la intranet. Abre todo si nadie de la Administración puede entrar.
 
-### Lo que queda en cada dispositivo
+## Puesta en marcha
 
-El llavero de la persona (que no se abre sin su contraseña), el token de lectura cifrado, una copia de `accesos.json` y los datos que puede leer, cifrados en IndexedDB. Las llaves abiertas solo viven en memoria. La sesión se bloquea tras 15 minutos sin uso.
+1. Crear los repositorios privados `datos-llaves`, `datos-comun`, `datos-socios` y `datos-buzon`. El dueño se pone en `ORGANIZACION`, en [src/js/entorno.js](src/js/entorno.js).
+2. Crear un **token fine-grained** con *Contents: Read and write* sobre esos cuatro repositorios.
+3. Abrir la intranet › *Más opciones › Crear la intranet*, con tus papeles y el token. Guardar la clave de recuperación.
+4. En *Cuotas › Tipos de socio*, el importe de la cuota. En *Asociación*, el NIF, el IBAN y el identificador de acreedor SEPA.
+5. Traer los socios de Agora: *Ajustes › Seguridad › Traer una copia*, con la copia sin cifrar que descarga Presidencia en Agora.
+6. Desplegar el cartero ([tools/cartero/LEEME.md](tools/cartero/LEEME.md)) con su propio token, que solo pueda escribir en `datos-buzon`. Poner su dirección en [formulario/socio.js](formulario/socio.js) (`CARTERO`, y si se quiere `CUOTA` y `CORREO`) y enlazar el formulario desde la web de ABIES.
+
+Cuando entren más personas, conviene un token por repositorio. Se cambian en *Personas › Tokens*.
 
 ## Desarrollo
 
@@ -57,43 +71,16 @@ El llavero de la persona (que no se abre sin su contraseña), el token de lectur
 python3 tools/dev/servidor.py --reiniciar
 ```
 
-Abre <http://localhost:4600>. Nada sale del ordenador: el servidor hace de GitHub (carpeta `dev-data/`, que git ignora) y respeta los permisos de cada token:
-
-| Token | Qué puede |
-|---|---|
-| `dev` | leer y escribir en todo |
-| `dev-lectura` | solo leer |
-| `dev-<id>` (p. ej. `dev-socios`) | leer y escribir solo en ese repositorio |
-| `malo` | nada (401) |
-
-La primera vez: *Más opciones › Crear la intranet*. Los tokens de prueba ya vienen puestos. También está *Ver la demostración*, con datos inventados y un papel a elegir.
-
-El formulario de alta está en <http://localhost:4600/formulario/socio.html>. En desarrollo, el servidor hace también de cartero (`/__dev/cartero`) y apunta en su salida el correo que mandaría.
+Abre <http://localhost:4600>. El servidor hace de GitHub (carpeta `dev-data/`, que git ignora) y de cartero (`/__dev/cartero`). Los tokens de prueba son `dev` (todo), `dev-lectura` (solo leer) y `dev-<repo>` (solo ese repositorio). El formulario está en <http://localhost:4600/formulario/socio.html>.
 
 ```bash
-npm test   # llaves, compartimentos, administración, permisos, avisos y toda la lógica de Agora
+npm test
 ```
-
-## Antes de usarla de verdad
-
-1. Crear la organización de GitHub de ABIES, con **dos propietarios**, y la cuenta de servicio.
-2. Crear los repositorios privados `datos-llaves`, `datos-comun`, `datos-socios`, `datos-tesoreria`, `datos-actividades`, `datos-gobierno` y `datos-buzon`, y los tokens.
-3. Poner el nombre de la organización en [src/js/entorno.js](src/js/entorno.js) (`ORGANIZACION`) y publicar este repositorio con GitHub Pages.
-4. Crear la intranet, guardar la clave de recuperación y **traer los datos de Agora** (*Ajustes › Seguridad › Traer una copia*, con la copia sin cifrar que descarga Presidencia en Agora).
-5. Poner el importe de la cuota en *Cuotas › Tipos de socio*.
-6. Desplegar el cartero ([tools/cartero/LEEME.md](tools/cartero/LEEME.md)), poner su dirección en [formulario/socio.js](formulario/socio.js) (`CARTERO`, y si se quiere `CUOTA` y `CORREO`) y enlazar el formulario desde la web de ABIES.
-
-## Pendiente (siguientes fases)
-
-- **Hecho (fase 2):** el formulario de alta de la web, el cartero y las solicitudes con doble visto bueno.
-- **Siguiente:** los avisos de la intranet también por correo (el cartero ya avisa de las solicitudes nuevas) y el formulario de contacto de la web por el mismo camino.
-- **Fase 3:** el buzón de facturas y traer el dinero que ahora está en Solvento.
-- **Más adelante:** firmas criptográficas de cada cambio (hoy, la firma es el nombre en el registro y el historial de git) y actividades por departamento.
 
 ## Limitaciones
 
-- **No es asesoramiento legal ni fiscal.** Lo que toca normativa (asociaciones, RGPD, contabilidad, IVA) es orientativo: verificad con una asesoría.
-- Dentro de un compartimento, quién edita qué lo aplica la app, no el servidor.
+- **No es asesoramiento legal ni fiscal.** El texto de protección de datos del formulario y lo que toca a la normativa es orientativo: verificadlo con una asesoría. Antes de cobrar remesas, confirmad con el banco qué necesita para el mandato SEPA.
+- Dentro de los socios, qué edita cada papel lo aplica la app, no el servidor.
 - Si dos personas cambian el mismo registro a la vez, se queda el cambio más reciente.
 
 ## Licencia

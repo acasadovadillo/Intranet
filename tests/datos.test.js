@@ -17,13 +17,13 @@ test("un documento vacío ya está en la versión actual", () => {
 });
 
 test("migrar completa un documento antiguo o incompleto sin perder lo que tenía", () => {
-  const viejo = { asociacion: { nombre: "Peña El Ejemplo", domicilio: { municipio: "Villaejemplo" } }, junta: [{ id: "x", nombre: "A" }] };
+  const viejo = { asociacion: { nombre: "Peña El Ejemplo", domicilio: { municipio: "Villaejemplo" } }, socios: [{ id: "x", nombre: "A" }] };
   const doc = Esquema.migrar(viejo);
   assert.equal(doc.esquema, Esquema.VERSION);
   assert.equal(doc.asociacion.nombre, "Peña El Ejemplo");
   assert.equal(doc.asociacion.domicilio.municipio, "Villaejemplo");
   assert.equal(doc.asociacion.domicilio.codigoPostal, "");
-  assert.equal(doc.junta.length, 1);
+  assert.equal(doc.socios.length, 1);
   assert.equal(doc.meta.cambiosDesdeCopia, 0);
   assert.equal(viejo.esquema, undefined, "no modifica el original");
 });
@@ -55,23 +55,23 @@ function repoDePrueba() {
 
 test("guardar crea con id y marcas de tiempo, y actualiza sin cambiar «creado»", async () => {
   const { repo, llamadas } = repoDePrueba();
-  const a = await repo.guardar("junta", { cargo: "Presidencia", nombre: "Ana" });
+  const a = await repo.guardar("socios", { numero: 1, nombre: "Ana" });
   assert.ok(a.id);
   assert.equal(a.creado, a.modificado);
-  const b = await repo.guardar("junta", Object.assign({}, a, { nombre: "Ana María" }));
+  const b = await repo.guardar("socios", Object.assign({}, a, { nombre: "Ana María" }));
   assert.equal(b.id, a.id);
   assert.equal(b.creado, a.creado);
   assert.notEqual(b.modificado, a.modificado);
-  assert.equal((await repo.listar("junta")).length, 1);
+  assert.equal((await repo.listar("socios")).length, 1);
   assert.equal(llamadas(), 2);
 });
 
 test("el repositorio devuelve copias: cambiar lo leído no cambia lo guardado", async () => {
   const { repo } = repoDePrueba();
-  const a = await repo.guardar("junta", { nombre: "Ana" });
-  const leido = await repo.obtener("junta", a.id);
+  const a = await repo.guardar("socios", { nombre: "Ana" });
+  const leido = await repo.obtener("socios", a.id);
   leido.nombre = "Cambiado sin guardar";
-  assert.equal((await repo.obtener("junta", a.id)).nombre, "Ana");
+  assert.equal((await repo.obtener("socios", a.id)).nombre, "Ana");
   const asoc = await repo.leer("asociacion");
   asoc.nombre = "X";
   assert.equal((await repo.leer("asociacion")).nombre, "");
@@ -79,18 +79,18 @@ test("el repositorio devuelve copias: cambiar lo leído no cambia lo guardado", 
 
 test("borrar y colecciones desconocidas", async () => {
   const { repo } = repoDePrueba();
-  const a = await repo.guardar("junta", { nombre: "Ana" });
-  assert.equal(await repo.borrar("junta", a.id), true);
-  assert.equal(await repo.borrar("junta", a.id), false);
-  assert.equal(await repo.obtener("junta", a.id), null);
+  const a = await repo.guardar("socios", { nombre: "Ana" });
+  assert.equal(await repo.borrar("socios", a.id), true);
+  assert.equal(await repo.borrar("socios", a.id), false);
+  assert.equal(await repo.obtener("socios", a.id), null);
   await assert.rejects(() => repo.listar("inventada"), /desconocida/);
-  await assert.rejects(() => repo.escribir("junta", []), /no se escribe/);
+  await assert.rejects(() => repo.escribir("socios", []), /no se escribe/);
 });
 
 test("contador de cambios desde la última copia", async () => {
   const { repo } = repoDePrueba();
   await repo.escribir("asociacion", { nombre: "A" });
-  await repo.guardar("junta", { nombre: "B" });
+  await repo.guardar("socios", { nombre: "B" });
   assert.equal((await repo.estadoCopia()).cambiosDesdeCopia, 2);
   await repo.marcarCopiaHecha();
   const e = await repo.estadoCopia();
@@ -165,7 +165,7 @@ test("los datos de demostración son ficticios y válidos", () => {
   for (const c of correos) assert.match(c, /@example\.org$/, `correo no ficticio: ${c}`);
   assert.ok(V.nifEntidad(doc.asociacion.nif).valido);
   assert.ok(V.iban(doc.asociacion.iban).valido);
-  for (const m of doc.junta) assert.match(m.telefono, /^600 000 0\d\d$/);
+  assert.equal(doc.solicitudes.filter((x) => x.estado === "pendiente").length, 2, "dos solicitudes para probar los vistos buenos");
   for (const s of doc.socios) {
     assert.match(s.telefono, /^600 000 \d{3}$/);
     assert.equal(s.documento, "", "sin documentos de identidad en la demostración");
@@ -220,42 +220,6 @@ test("guardarVarios guarda todo con un solo aviso de cambio", async () => {
   assert.equal(llamadas(), 2, "una lista vacía no cuenta como cambio");
 });
 
-test("migrar de la versión 3 añade la tesorería y completa las cuentas que ya había", () => {
-  const v3 = Esquema.migrar({ app: "webkit_asociaciones", esquema: 1, asociacion: {}, junta: [] });
-  ["movimientos", "facturas", "anticipos", "proyectos"].forEach((c) => delete v3[c]);
-  v3.config = { tiposSocio: v3.config.tiposSocio, cuentas: [{ id: "banco", nombre: "Mi banco", tipo: "banco" }], siguienteNumeroSocio: 5 };
-  v3.esquema = 3;
-  const doc = Esquema.migrar(v3);
-  assert.equal(doc.esquema, Esquema.VERSION);
-  assert.deepEqual(doc.config.cuentas, [{ id: "banco", nombre: "Mi banco", tipo: "banco", iban: "", saldoInicial: 0, fechaSaldoInicial: "" }]);
-  assert.equal(doc.config.siguienteNumeroSocio, 5, "no pierde la configuración que había");
-  assert.ok(doc.config.categorias.some((c) => c.id === "cuotas"));
-  assert.equal(doc.config.iva.prorrata, 100);
-  for (const c of ["movimientos", "facturas", "anticipos", "proyectos"]) assert.deepEqual(doc[c], []);
-});
-
-test("migrar de la versión 4 añade las actividades y la zona horaria", () => {
-  const v4 = Esquema.migrar({ app: "webkit_asociaciones", esquema: 1, asociacion: {}, junta: [] });
-  delete v4.actividades; delete v4.config.zonaHoraria; v4.esquema = 4;
-  const doc = Esquema.migrar(v4);
-  assert.equal(doc.esquema, Esquema.VERSION);
-  assert.deepEqual(doc.actividades, []);
-  assert.equal(doc.config.zonaHoraria, "Europe/Madrid");
-});
-
-test("migrar de la versión 5 añade actas, obligaciones, documentos y órganos", () => {
-  const v5 = Esquema.migrar({ app: "webkit_asociaciones", esquema: 1, asociacion: {}, junta: [] });
-  ["actas", "obligaciones", "documentos"].forEach((c) => delete v5[c]);
-  delete v5.config.organos; delete v5.config.actas; delete v5.config.limiteArchivoMB; v5.esquema = 5;
-  const doc = Esquema.migrar(v5);
-  assert.equal(doc.esquema, Esquema.VERSION);
-  assert.deepEqual([doc.actas, doc.obligaciones, doc.documentos], [[], [], []]);
-  assert.deepEqual(doc.config.organos.map((o) => o.prefijo), ["JD", "CO", "AG"]);
-  assert.equal(doc.config.actas.numeracion, "anual");
-  assert.equal(doc.config.limiteArchivoMB, 10);
-});
-
-// ── Archivos adjuntos ───────────────────────────────────────────────────
 test("adjuntar, leer y borrar un archivo (ficha en «documentos», bytes aparte)", async () => {
   const { repo, doc, llamadas } = repoDePrueba();
   const bytes = new Uint8Array([37, 80, 68, 70, 0, 255, 128]);
@@ -290,14 +254,6 @@ test("la copia de seguridad lleva los adjuntos", async () => {
   assert.deepEqual(Copia.leer(JSON.stringify(Copia.sobreAbierto(doc))).archivos, {});
 });
 
-test("migrar de la versión 6 añade los textos de la memoria", () => {
-  const v6 = Esquema.migrar({ app: "webkit_asociaciones", esquema: 1, asociacion: {}, junta: [] });
-  delete v6.config.memorias; v6.esquema = 6;
-  const doc = Esquema.migrar(v6);
-  assert.equal(doc.esquema, Esquema.VERSION);
-  assert.deepEqual(doc.config.memorias, {});
-});
-
 test("migración v7 → v8: aparece el registro de cambios vacío", () => {
   const v7 = Esquema.migrar({ app: "webkit_asociaciones", esquema: 1, asociacion: {}, junta: [] });
   delete v7.registro; v7.esquema = 7;
@@ -315,14 +271,6 @@ test("migración v8 → v9: aparecen las marcas de borrado y de cambios, vacías
   assert.deepEqual(doc.meta.cambios, {});
 });
 
-test("migración v9 → v10: aparecen las convocatorias, vacías", () => {
-  const v9 = Esquema.migrar({ app: "webkit_asociaciones", esquema: 1, asociacion: {}, junta: [] });
-  delete v9.convocatorias; v9.esquema = 9;
-  const doc = Esquema.migrar(v9);
-  assert.equal(doc.esquema, Esquema.VERSION);
-  assert.deepEqual(doc.convocatorias, []);
-});
-
 test("migración v10 → v11: aparecen las solicitudes de admisión, vacías", () => {
   const v10 = Esquema.migrar({ app: "webkit_asociaciones", esquema: 1, asociacion: {}, junta: [] });
   delete v10.solicitudes; v10.esquema = 10;
@@ -335,8 +283,19 @@ test("migración v11 → v12: aparecen los avisos, vacíos", () => {
   const v11 = Esquema.migrar({ app: "webkit_asociaciones", esquema: 1, asociacion: {}, junta: [] });
   delete v11.avisos; v11.esquema = 11;
   const doc = Esquema.migrar(v11);
-  assert.equal(doc.esquema, 12);
+  assert.equal(doc.esquema, Esquema.VERSION);
   assert.deepEqual(doc.avisos, []);
+});
+
+test("migración v12 → v13: solo socios; lo demás se quita y los socios se quedan", () => {
+  const v12 = Object.assign(Esquema.documentoVacio(), { esquema: 12, junta: [{ id: "j" }], movimientos: [{ id: "m" }], actividades: [{ id: "a" }], actas: [{ id: "x" }] });
+  v12.socios = [{ id: "s1", numero: 1, nombre: "Ana" }];
+  v12.config.categorias = [{ id: "c" }];
+  const doc = Esquema.migrar(v12);
+  assert.equal(doc.esquema, 13);
+  assert.equal(doc.socios.length, 1);
+  for (const c of ["junta", "movimientos", "actividades", "actas"]) assert.equal(doc[c], undefined, c);
+  assert.equal(doc.config.categorias, undefined);
 });
 
 test("repositorio con usuario: firma cada cambio, lo apunta en el registro y respeta los permisos", async () => {

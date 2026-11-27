@@ -8,11 +8,10 @@
   "use strict";
   var WA = raiz.WA, UI = WA.UI, esc = UI.esc;
   var $ = function (id) { return document.getElementById(id); };
-  var REPOS = ["lectura", "llaves", "comun", "socios", "tesoreria", "actividades", "gobierno", "buzon"];
+  var REPOS = ["lectura", "llaves", "comun", "socios", "buzon"];
   var NOMBRE_TOKEN = {
     lectura: "Lectura (todos los repositorios de datos, solo leer)",
     llaves: "datos-llaves (escribir)", comun: "datos-comun (escribir)", socios: "datos-socios (escribir)",
-    tesoreria: "datos-tesoreria (escribir)", actividades: "datos-actividades (escribir)", gobierno: "datos-gobierno (escribir)",
     buzon: "datos-buzon (escribir: el formulario de la web)",
   };
 
@@ -182,33 +181,42 @@
   // ── La primera vez ──────────────────────────────────────────────────────
   function crear() {
     var dev = WA.GitHub.DEV;
+    var marca = function (papel, si) {
+      return '<label class="casilla"><input type="checkbox" name="papel:' + esc(papel) + '"' + (si ? " checked" : "") + "><span>" + esc(papel) + "</span></label>";
+    };
     var a = marco("Crear la intranet", "Solo una vez, quien la vaya a administrar. Después se da de alta a los demás desde dentro.",
       '<form class="acceso-form" id="e-form" novalidate>' +
       campo("usuario", "Tu usuario (minúsculas, sin espacios)", "text", 'autocomplete="username" autocapitalize="off" required') +
       campo("nombre", "Tu nombre", "text", 'autocomplete="name" required') +
       campo("email", "Tu correo", "email", 'autocomplete="email"') +
-      '<label for="e-papel">Tu papel</label><select id="e-papel" name="papel">' + WA.Permisos.PAPELES.map(function (p) {
-        return '<option' + (p === "Presidencia" ? " selected" : "") + ">" + esc(p) + "</option>";
-      }).join("") + "</select>" +
+      '<fieldset class="acceso-grupo"><legend>Tus papeles</legend>' +
+      '<p class="campo-ayuda">Puedes tener varios. Para dar tú los dos vistos buenos de las altas, marca Secretaría y Tesorería.</p>' +
+      marca("Presidencia", true) + marca("Secretaría", false) + marca("Tesorería", false) + "</fieldset>" +
       campo("contrasena", "Contraseña", "password", 'autocomplete="new-password" minlength="10" required') +
       campo("repite", "Repítela", "password", 'autocomplete="new-password" required') +
-      '<fieldset class="acceso-grupo"><legend>Tokens de GitHub</legend>' +
-      '<p class="campo-ayuda">Fine-grained, de la cuenta de servicio de ABIES. El de lectura, con <b>Contents: Read-only</b> sobre todos los repositorios de datos; ' +
-      "cada uno de los demás, con <b>Contents: Read and write</b> solo sobre el suyo." + (dev ? " En desarrollo ya están puestos los de prueba." : "") + "</p>" +
-      REPOS.map(function (r) { return campo("t-" + r, NOMBRE_TOKEN[r], "password", 'autocomplete="off"' + (dev ? ' value="dev-' + r + '"' : "")); }).join("") +
-      "</fieldset>" + error() +
+      '<fieldset class="acceso-grupo"><legend>Token de GitHub</legend>' +
+      '<p class="campo-ayuda">Uno <b>fine-grained</b>, con <b>Contents: Read and write</b> sobre los repositorios <code>datos-*</code>.' + (dev ? " En desarrollo ya está puesto el de prueba." : "") + "</p>" +
+      campo("token", "Token", "password", 'autocomplete="off"' + (dev ? ' value="dev"' : "")) +
+      '<details class="acceso-olvido"><summary>Un token por repositorio (cuando entre más gente)</summary>' +
+      '<p class="campo-ayuda">Más seguro: cada persona recibe solo los tokens de lo que puede escribir. El de lectura, con <b>Contents: Read-only</b> sobre todos; ' +
+      "cada uno de los demás, con <b>Read and write</b> solo sobre el suyo. Los que dejes vacíos usan el de arriba. También se cambian después, en Personas.</p>" +
+      REPOS.map(function (r) { return campo("t-" + r, NOMBRE_TOKEN[r], "password", 'autocomplete="off"'); }).join("") +
+      "</details></fieldset>" + error() +
       '<button type="submit" class="btn btn-primario">Crear</button></form>' + botonVolver);
     a.querySelector("#e-form").addEventListener("submit", async function (ev) {
       ev.preventDefault();
       var f = ev.target, d = UI.leerFormulario(f);
       ponerError("");
       if (d.contrasena !== d.repite) { ponerError("Las dos contraseñas no coinciden."); return; }
+      var papeles = Object.keys(d).filter(function (k) { return k.indexOf("papel:") === 0 && d[k]; }).map(function (k) { return { papel: k.slice(6) }; });
+      if (!papeles.length) { ponerError("Marca al menos un papel."); return; }
       var tokens = {};
-      REPOS.forEach(function (r) { if (d["t-" + r]) tokens[r] = d["t-" + r]; });
+      REPOS.forEach(function (r) { var t = d["t-" + r] || d.token; if (t) tokens[r] = t; });
+      if (!tokens.lectura) { ponerError("Falta el token de GitHub."); return; }
       ocupado(f, true, "Creando las llaves…");
       try {
         var rec = await WA.Sesion.crearIntranet({ usuario: d.usuario, nombre: d.nombre, email: d.email, contrasena: d.contrasena,
-          papeles: [{ papel: d.papel }], tokens: tokens });
+          papeles: papeles, tokens: tokens });
         await ensenarRecuperacion(rec);
       } catch (e) { ponerError(mensajeDe(e)); ocupado(f, false); }
     });

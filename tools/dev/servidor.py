@@ -12,8 +12,7 @@ de este ordenador (adaptado del de SweetSuite):
                                                     GET ?que=clave y POST de un sobre al buzón
 
 Los repositorios son carpetas de dev-data/ (que git ignora), todos privados:
-  datos-llaves-dev, datos-comun-dev, datos-socios-dev, datos-tesoreria-dev,
-  datos-actividades-dev, datos-gobierno-dev, datos-buzon-dev
+  datos-llaves-dev, datos-comun-dev, datos-socios-dev, datos-buzon-dev
 
 Los tokens imitan los fine-grained de GitHub, para probar los permisos:
   dev            lee y escribe en todos
@@ -45,7 +44,7 @@ RAIZ = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DATOS = os.path.join(RAIZ, "dev-data")
 PUERTO = 4600
 LIMITE_API = 1024 * 1024
-REPOS = ("llaves", "comun", "socios", "tesoreria", "actividades", "gobierno", "buzon")
+REPOS = ("llaves", "comun", "socios", "buzon")
 PERMITIDOS = {"/", "/index.html", "/manifest.json"}
 PREFIJOS = ("/src/", "/img/", "/formulario/")
 MAX_SOBRE = 7 * 1024 * 1024

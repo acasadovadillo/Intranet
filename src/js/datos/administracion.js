@@ -116,7 +116,7 @@
 
   /**
    * La primera vez: la intranet vacía, con quien la crea como Administración.
-   * o = { usuario, nombre, email, papeles, contrasena, tokens: { repo: texto }, departamentos }
+   * o = { usuario, nombre, email, papeles, contrasena, tokens: { repo: texto } }
    * Devuelve { estado, llavero, recuperacion, maestra, privada }.
    */
   async function crearIntranet(o, opciones) {
@@ -141,7 +141,7 @@
       tokens[REPOS[j]] = String(t).trim();
       accesos = await L.ponerToken(accesos, REPOS[j], tokens[REPOS[j]], [usuario, REC]);
     }
-    var directorio = { departamentos: (o.departamentos || P.DEPARTAMENTOS).slice(), personas: {} };
+    var directorio = { personas: {} };
     directorio.personas[usuario] = { nombre: String(o.nombre || usuario).trim(), email: String(o.email || "").trim(), papeles: o.papeles || [{ papel: "Presidencia" }], alta: ahora() };
     var estado = await reconciliar({ accesos: accesos, llaves: llaves, tokens: tokens, directorio: directorio });
     return { estado: estado, llavero: yo.llavero, recuperacion: recuperacion, maestra: yo.maestra, privada: yo.privada };
@@ -236,13 +236,6 @@
     return reconciliar(e);
   }
 
-  /** Cambia los departamentos. */
-  async function ponerDepartamentos(estado, lista) {
-    var e = { accesos: estado.accesos, llaves: estado.llaves, tokens: estado.tokens, directorio: copiar(estado.directorio) };
-    e.directorio.departamentos = (lista || []).map(function (x) { return String(x).trim(); }).filter(Boolean);
-    return reconciliar(e);
-  }
-
   /** Una clave de recuperación nueva (la de antes deja de abrir lo que venga después). */
   async function nuevaRecuperacion(estado, opciones) {
     var codigo = L.nuevaRecuperacion();
@@ -258,7 +251,7 @@
       var l = await L.abrirLlave(accesos, P.TODOS[i], quien, privada);
       if (l) llaves[P.TODOS[i]] = l;
     }
-    var directorio = llaves.comun ? await L.abrirDirectorio(accesos, llaves.comun) : { personas: {}, departamentos: [] };
+    var directorio = llaves.comun ? await L.abrirDirectorio(accesos, llaves.comun) : { personas: {} };
     return { accesos: accesos, llaves: llaves, tokens: await L.abrirTokens(accesos, quien, privada), directorio: directorio };
   }
 
@@ -272,6 +265,6 @@
 
   return { REPOS: REPOS, DIAS_ENLACE: DIAS_ENLACE, normalizarUsuario: normalizarUsuario, persona: persona, personas: personas, tokensDe: tokensDe,
     reconciliar: reconciliar, crearIntranet: crearIntranet, alta: alta, cambiar: cambiar, baja: baja, reiniciar: reiniciar, activada: activada,
-    cambiarToken: cambiarToken, ponerDepartamentos: ponerDepartamentos, nuevaRecuperacion: nuevaRecuperacion, abrir: abrir,
+    cambiarToken: cambiarToken, nuevaRecuperacion: nuevaRecuperacion, abrir: abrir,
     revisarTokens: revisarTokens, secretoAlta: secretoAlta };
 });

@@ -6,29 +6,35 @@ test("sin papeles solo se lee y escribe lo común", () => {
   assert.deepEqual(P.de({ papeles: [] }), { lee: ["comun"], escribe: ["comun"], edita: [] });
 });
 
-test("cada papel lee lo que necesita", () => {
-  const tes = P.de({ papeles: [{ papel: "Tesorería" }] });
-  assert.ok(tes.lee.includes("tesoreria") && tes.lee.includes("socios"));
-  assert.ok(tes.edita.includes("cuotas") && !tes.edita.includes("socios"), "Tesorería cobra cuotas pero no edita fichas");
+test("Secretaría lleva los socios; Tesorería, las cuotas", () => {
   const sec = P.de({ papeles: [{ papel: "Secretaría" }] });
-  assert.ok(!sec.lee.includes("tesoreria"), "Secretaría no lee la tesorería");
-  assert.ok(sec.edita.includes("socios"));
-  const coord = P.de({ papeles: [{ papel: "Coordinación", departamento: "Materiales" }] });
-  assert.deepEqual(coord.lee, ["comun", "actividades"]);
-  assert.deepEqual(coord.edita, ["actividades"]);
+  assert.deepEqual(sec.lee, ["comun", "socios"]);
+  assert.deepEqual(sec.escribe, ["comun", "socios"]);
+  assert.ok(sec.edita.includes("socios") && !sec.edita.includes("cuotas"));
+  const tes = P.de({ papeles: [{ papel: "Tesorería" }] });
+  assert.ok(tes.escribe.includes("socios"));
+  assert.deepEqual(tes.edita, ["cuotas"], "Tesorería cobra cuotas pero no edita fichas");
 });
 
-test("los papeles se suman", () => {
-  const p = P.de({ papeles: [{ papel: "Tesorería" }, { papel: "Coordinación", departamento: "Actividades y eventos" }] });
-  assert.ok(p.edita.includes("actividades") && p.edita.includes("tesoreria"));
-  assert.ok(p.escribe.includes("actividades"));
+test("Presidencia y Vocalía ven los socios, pero no los modifican", () => {
+  const pre = P.de({ papeles: [{ papel: "Presidencia" }] });
+  assert.ok(pre.lee.includes("socios"));
+  assert.ok(!pre.escribe.includes("socios"));
+  assert.deepEqual(pre.edita, ["asociacion"]);
+  const voc = P.de({ papeles: [{ papel: "Vocalía" }] });
+  assert.ok(voc.lee.includes("socios"));
+  assert.deepEqual(voc.edita, []);
+});
+
+test("los papeles se suman: Secretaría y Tesorería a la vez dan los dos vistos buenos", () => {
+  const p = P.de({ papeles: [{ papel: "Secretaría" }, { papel: "Tesorería" }] });
+  assert.ok(p.edita.includes("socios") && p.edita.includes("cuotas"));
 });
 
 test("la Administración lee todo, pero edita solo lo de sus papeles", () => {
-  const p = P.de({ admin: true, papeles: [{ papel: "Vocalía" }] });
+  const p = P.de({ admin: true, papeles: [] });
   assert.deepEqual(p.lee, P.TODOS);
-  assert.deepEqual(p.edita, ["actividades"]);
-  assert.ok(!p.escribe.includes("tesoreria"));
+  assert.deepEqual(p.edita, []);
 });
 
 test("puede editar: su sección y si escribe en su compartimento", () => {
@@ -36,14 +42,13 @@ test("puede editar: su sección y si escribe en su compartimento", () => {
   const u = { rol: "cargo", permisos: d.edita, escribe: d.escribe };
   assert.equal(P.puedeEditar(u, "socios"), true);
   assert.equal(P.puedeEditar(u, "cuotas"), false);
-  assert.equal(P.puedeEditar(u, "tesoreria"), false);
   assert.equal(P.puedeEditar(u, "ajustes"), true, "lo que no es una sección de datos");
-  const admin = { rol: "admin", permisos: ["actividades"], escribe: ["comun", "actividades"] };
+  const admin = { rol: "admin", permisos: ["asociacion"], escribe: ["comun"] };
   assert.equal(P.puedeEditar(admin, "socios"), false, "administrar no da para editar socios");
   assert.equal(P.puedeEditar(null, "socios"), false);
 });
 
 test("los papeles en texto", () => {
-  assert.equal(P.textoPapeles({ papeles: [{ papel: "Coordinación", departamento: "Materiales" }, { papel: "Vocalía" }] }), "Coordinación · Materiales, Vocalía");
+  assert.equal(P.textoPapeles({ papeles: [{ papel: "Secretaría" }, { papel: "Tesorería" }] }), "Secretaría, Tesorería");
   assert.equal(P.textoPapeles({ papeles: [], admin: true }), "Administración");
 });

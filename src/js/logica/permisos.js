@@ -1,22 +1,24 @@
 /*
  * Intranet ABIES — Papeles y permisos (sin interfaz: tests/permisos.test.js).
  *
- * Cada persona tiene uno o varios PAPELES (Presidencia, Secretaría, Tesorería…,
- * o Coordinación de un departamento), y los papeles se suman. De ellos sale:
+ * Cada persona tiene uno o varios PAPELES de la junta (Presidencia,
+ * Secretaría, Tesorería…), y se suman. De ellos sale:
  *
  *   lee      los compartimentos cuya llave recibe (datos/compartimentos.js):
  *            sin llave no hay forma de leerlos, lo hace cumplir el cifrado;
  *   escribe  los compartimentos en los que puede guardar (recibe su token de
  *            GitHub): sin token, GitHub no deja escribir;
- *   edita    las secciones que puede modificar dentro de lo que escribe: esto
- *            lo hace cumplir la aplicación (el repositorio rechaza el resto).
+ *   edita    las secciones que puede modificar: esto lo hace cumplir la
+ *            aplicación (el repositorio rechaza el resto).
  *
- * La ADMINISTRACIÓN (normalmente Presidencia) es aparte: da de alta y de baja,
- * reparte llaves y tokens y es la única que escribe en el repositorio de las
- * llaves.
+ *   Secretaría   lleva los socios: fichas, altas (su visto bueno) y bajas
+ *   Tesorería    lleva las cuotas: cobros, renovaciones, remesas (y el visto bueno del pago)
+ *   Presidencia  ve los socios y edita los datos de la asociación
+ *   Vocalía      ve los socios
  *
- * Una persona sin papeles solo lee lo común. Los permisos de cada papel son una
- * propuesta (docs/00_Requisitos_y_propuesta_intranet.md, §4): la junta los valida.
+ * La ADMINISTRACIÓN (normalmente Presidencia) es aparte: da de alta y de baja
+ * a quien entra, reparte llaves y tokens y es la única que escribe en el
+ * repositorio de las llaves.
  */
 (function (raiz, fabrica) {
   var modulo = fabrica();
@@ -27,31 +29,17 @@
 
   /** Secciones que se pueden modificar. El id es el del módulo (#/socios…). */
   var SECCIONES = [
-    ["asociacion", "Asociación y junta"],
+    ["asociacion", "Datos de la asociación"],
     ["socios", "Socios"],
     ["cuotas", "Cuotas"],
-    ["actividades", "Actividades"],
-    ["tesoreria", "Tesorería"],
-    ["facturas", "Facturas"],
-    ["iva", "IVA"],
-    ["proyectos", "Presupuestos y subvenciones"],
-    ["actas", "Actas"],
-    ["obligaciones", "Obligaciones"],
-    ["documentos", "Documentos"],
-    ["informes", "Informes (textos de la memoria)"],
   ];
   var IDS = SECCIONES.map(function (s) { return s[0]; });
 
   /** El compartimento en el que escribe cada sección. */
-  var COMPARTIMENTO = {
-    asociacion: "comun", socios: "socios", cuotas: "socios", actividades: "actividades",
-    tesoreria: "tesoreria", facturas: "tesoreria", iva: "tesoreria", proyectos: "tesoreria",
-    actas: "gobierno", obligaciones: "gobierno", documentos: "gobierno", informes: "comun",
-  };
+  var COMPARTIMENTO = { asociacion: "comun", socios: "socios", cuotas: "socios" };
 
-  var PAPELES = ["Presidencia", "Vicepresidencia", "Secretaría", "Tesorería", "Vicetesorería", "Vocalía", "Coordinación"];
-  var DEPARTAMENTOS = ["Actividades y eventos", "Investigación", "Comunicación y redes", "Materiales"];
-  var TODOS = ["comun", "socios", "tesoreria", "actividades", "gobierno"];
+  var PAPELES = ["Presidencia", "Vicepresidencia", "Secretaría", "Tesorería", "Vicetesorería", "Vocalía"];
+  var TODOS = ["comun", "socios"];
 
   // Nombres de antes (los usan la copia de la app anterior y su demostración)
   var CARGOS = PAPELES;
@@ -66,24 +54,10 @@
   /** Lo que da un papel: { lee, escribe, edita }. */
   function plantilla(papel) {
     var p = normalizar(papel && papel.papel !== undefined ? papel.papel : papel);
-    if (p.indexOf("vicepresiden") === 0 || p.indexOf("presiden") === 0) {
-      return { lee: TODOS.slice(), escribe: ["comun", "gobierno", "actividades"],
-        edita: ["asociacion", "actividades", "actas", "obligaciones", "documentos", "informes"] };
-    }
-    if (p.indexOf("secretar") === 0) {
-      return { lee: ["comun", "socios", "actividades", "gobierno"], escribe: ["comun", "socios", "gobierno"],
-        edita: ["asociacion", "socios", "actas", "obligaciones", "documentos", "informes"] };
-    }
-    if (p.indexOf("tesor") === 0 || p.indexOf("vicetesor") === 0) {
-      return { lee: ["comun", "socios", "tesoreria", "actividades", "gobierno"], escribe: ["comun", "socios", "tesoreria"],
-        edita: ["cuotas", "tesoreria", "facturas", "iva", "proyectos"] };
-    }
-    if (p.indexOf("vocal") === 0) {
-      return { lee: ["comun", "actividades", "gobierno"], escribe: ["comun", "actividades"], edita: ["actividades"] };
-    }
-    if (p.indexOf("coordina") === 0) {
-      return { lee: ["comun", "actividades"], escribe: ["comun", "actividades"], edita: ["actividades"] };
-    }
+    if (p.indexOf("vicepresiden") === 0 || p.indexOf("presiden") === 0) return { lee: ["comun", "socios"], escribe: ["comun"], edita: ["asociacion"] };
+    if (p.indexOf("secretar") === 0) return { lee: ["comun", "socios"], escribe: ["comun", "socios"], edita: ["asociacion", "socios"] };
+    if (p.indexOf("tesor") === 0 || p.indexOf("vicetesor") === 0) return { lee: ["comun", "socios"], escribe: ["comun", "socios"], edita: ["cuotas"] };
+    if (p.indexOf("vocal") === 0) return { lee: ["comun", "socios"], escribe: ["comun"], edita: [] };
     return { lee: ["comun"], escribe: ["comun"], edita: [] };
   }
 
@@ -106,11 +80,10 @@
     return { lee: enOrden(r.lee, TODOS), escribe: enOrden(r.escribe, TODOS), edita: enOrden(r.edita, IDS) };
   }
 
-  /** Un papel en texto: «Coordinación · Materiales». */
+  /** Un papel en texto. */
   function textoPapel(p) {
     if (!p) return "";
-    if (typeof p === "string") return p;
-    return p.papel + (p.departamento ? " · " + p.departamento : "");
+    return typeof p === "string" ? p : p.papel;
   }
   /** Todos sus papeles en texto, o «Sin papel». */
   function textoPapeles(persona) {
@@ -126,9 +99,8 @@
     if (rol === "admin") return IDS.slice();
     var c = normalizar(cargo);
     if (c.indexOf("vicepresiden") === 0 || c.indexOf("presiden") === 0) return IDS.slice();
-    if (c.indexOf("secretar") === 0) return ["asociacion", "socios", "actas", "obligaciones", "documentos", "informes"];
-    if (c.indexOf("tesor") === 0 || c.indexOf("vicetesor") === 0) return ["cuotas", "tesoreria", "facturas", "iva", "proyectos"];
-    if (c.indexOf("vocal") === 0) return ["actividades"];
+    if (c.indexOf("secretar") === 0) return ["asociacion", "socios"];
+    if (c.indexOf("tesor") === 0 || c.indexOf("vicetesor") === 0) return ["cuotas"];
     return [];
   }
 
@@ -149,7 +121,7 @@
     return s ? s[1] : id;
   }
 
-  return { SECCIONES: SECCIONES, IDS: IDS, COMPARTIMENTO: COMPARTIMENTO, PAPELES: PAPELES, DEPARTAMENTOS: DEPARTAMENTOS, TODOS: TODOS,
+  return { SECCIONES: SECCIONES, IDS: IDS, COMPARTIMENTO: COMPARTIMENTO, PAPELES: PAPELES, TODOS: TODOS,
     CARGOS: CARGOS, CARGO_ADMIN: CARGO_ADMIN, NOMBRE_ADMIN: NOMBRE_ADMIN,
     normalizar: normalizar, plantilla: plantilla, de: de, textoPapel: textoPapel, textoPapeles: textoPapeles,
     porDefecto: porDefecto, puedeEditar: puedeEditar, nombreSeccion: nombreSeccion };

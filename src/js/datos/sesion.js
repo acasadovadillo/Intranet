@@ -364,7 +364,6 @@
 
   var Admin = {
     personas: function () { return A().personas(estadoAdmin()); },
-    departamentos: function () { return (estado.abierto.directorio.departamentos || P().DEPARTAMENTOS).slice(); },
     tokens: function () { return A().revisarTokens(estadoAdmin()); },
     alta: async function (o) {
       var r = await operar(function (adm) { return A().alta(adm, o); }, "Alta de " + (o.nombre || o.usuario));
@@ -377,7 +376,6 @@
       return { usuario: usuario, enlace: enlaceAlta(usuario, r.codigo), pin: r.pin, dias: A().DIAS_ENLACE };
     },
     cambiarToken: function (repo, token) { return operar(function (adm) { return A().cambiarToken(adm, repo, token); }, "Token de " + repo); },
-    ponerDepartamentos: function (lista) { return operar(function (adm) { return A().ponerDepartamentos(adm, lista); }, "Departamentos"); },
     nuevaRecuperacion: async function () {
       var codigo = null;
       await operar(async function (adm) { var r = await A().nuevaRecuperacion(adm); codigo = r.recuperacion; return r.estado; }, "Clave de recuperación nueva");
@@ -402,7 +400,7 @@
     { usuario: "lucia", nombre: "Lucía Ficticia", papeles: [{ papel: "Presidencia" }], admin: true },
     { usuario: "carmen", nombre: "Carmen Demo", papeles: [{ papel: "Secretaría" }] },
     { usuario: "javier", nombre: "Javier Supuesto", papeles: [{ papel: "Tesorería" }] },
-    { usuario: "nora", nombre: "Nora Imaginaria", papeles: [{ papel: "Coordinación", departamento: "Actividades y eventos" }] },
+    { usuario: "nora", nombre: "Nora Imaginaria", papeles: [{ papel: "Vocalía" }] },
   ];
 
   var Sesion = {
@@ -601,7 +599,7 @@
       estado.permisos = P().de(estado.persona);
       var llaves = {};
       WA.Compartimentos.IDS.forEach(function (c) { if (estado.permisos.lee.indexOf(c) >= 0) llaves[c] = true; });
-      estado.abierto = { accesos: { personas: {} }, llaves: llaves, tokens: {}, directorio: { personas: {}, departamentos: P().DEPARTAMENTOS } };
+      estado.abierto = { accesos: { personas: {} }, llaves: llaves, tokens: {}, directorio: { personas: {} } };
       var trozos = WA.Compartimentos.partir(WA.Demo.documentoDemo()), quedan = {};
       Object.keys(llaves).forEach(function (c) { quedan[c] = trozos[c]; });
       abrirCon(WA.Compartimentos.juntar(quedan), "demostración", WA.Repositorio.archivosEnMemoria(WA.Demo.archivosDemo()));

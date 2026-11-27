@@ -38,7 +38,7 @@
         UI.campo({ nombre: "texto", etiqueta: "Aviso", tipo: "textarea", requerido: true, ancho: "completo",
           ayuda: "Sin datos delicados (DNI, IBAN, salud): di qué pasa y dónde mirarlo." }) +
         UI.campo({ nombre: "enlace", etiqueta: "Enlace dentro de la intranet (opcional)", valor: location.hash.indexOf("#/avisos") === 0 ? "" : location.hash,
-          ayuda: "Por ejemplo #/actividades. Al abrir el aviso se va ahí." }) +
+          ayuda: "Por ejemplo #/socios/admisiones. Al abrir el aviso se va ahí." }) +
         "</form>",
       botones: [{ texto: "Cancelar", valor: "cancelar" }, { texto: "Mandar", valor: "enviar", estilo: "btn-primario" }],
       validar: function (form) {
